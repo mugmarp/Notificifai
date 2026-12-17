@@ -38,6 +38,7 @@ import com.notifvault.app.ui.components.AppIcon
 import com.notifvault.app.ui.components.EmptyState
 import com.notifvault.app.ui.components.SectionCard
 import com.notifvault.app.ui.components.StatTile
+import com.notifvault.app.util.SignalKind
 
 /**
  * Where the noise is coming from: which apps notify you most, and when.
@@ -180,6 +181,24 @@ fun AnalyticsScreen(viewModel: VaultViewModel) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        }
+                    }
+                }
+
+                if (state.signalCounts.isNotEmpty()) {
+                    item {
+                        SectionCard(
+                            title = "Signal vs noise",
+                            subtitle = if (state.quietCount > 0) {
+                                "${state.quietCount} arrived during quiet hours"
+                            } else {
+                                "On-device classification across this window"
+                            },
+                        ) {
+                            SignalBreakdown(
+                                total = state.totalInWindow,
+                                counts = state.signalCounts,
+                            )
                         }
                     }
                 }
@@ -330,6 +349,48 @@ private fun DailyBars(
                         else MaterialTheme.colorScheme.surfaceVariant,
                     ),
             )
+        }
+    }
+}
+
+@Composable
+private fun SignalBreakdown(
+    total: Int,
+    counts: Map<SignalKind, Int>,
+) {
+    val safeTotal = total.coerceAtLeast(1).toFloat()
+    val ordered = listOf(
+        SignalKind.MESSAGE,
+        SignalKind.SECURITY,
+        SignalKind.GENERAL,
+        SignalKind.PROMO,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ordered.forEach { kind ->
+            val count = counts[kind] ?: 0
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = kind.label,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "$count",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { (count / safeTotal).coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                )
+            }
         }
     }
 }

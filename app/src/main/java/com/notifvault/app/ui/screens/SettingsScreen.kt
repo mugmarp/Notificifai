@@ -339,8 +339,7 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "Noticifai · everything stored in a local SQLite database " +
-                    "on this device.",
+                text = "Noticifai · AES-256-GCM encrypted SQLite database on this device.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),

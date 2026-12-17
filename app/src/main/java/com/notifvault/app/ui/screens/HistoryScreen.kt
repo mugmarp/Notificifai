@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -31,9 +33,9 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NightsStay
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -88,6 +90,8 @@ import com.notifvault.app.ui.components.AppIcon
 import com.notifvault.app.ui.components.EmptyState
 import com.notifvault.app.ui.components.Pill
 import com.notifvault.app.ui.components.TimeFormat
+import com.notifvault.app.util.NotificationClassifier
+import com.notifvault.app.util.SignalKind
 
 private const val DAY_MS = 24 * 60 * 60 * 1000L
 
@@ -203,6 +207,13 @@ fun HistoryScreen(
                             )
                             if (settings.totalStored > 0) {
                                 DropdownMenuItem(
+                                    text = { Text("Mark all read") },
+                                    onClick = {
+                                        showMenu = false
+                                        viewModel.markAllRead()
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Delete all history") },
                                     onClick = {
                                         showMenu = false
@@ -248,6 +259,8 @@ fun HistoryScreen(
                 filter = filter,
                 onToggleUnread = { viewModel.setOnlyUnread(!filter.onlyUnread) },
                 onToggleStarred = { viewModel.setOnlyStarred(!filter.onlyStarred) },
+                onToggleSecurity = { viewModel.toggleSignalFilter(SignalKind.SECURITY) },
+                onToggleMessages = { viewModel.toggleSignalFilter(SignalKind.MESSAGE) },
                 onToggleHideQuiet = { viewModel.setHideQuietHours(!filter.hideQuietHours) },
                 onOpenApps = { showAppFilter = true },
                 onOpenDates = { showDateFilter = true },
@@ -522,6 +535,8 @@ private fun FilterChipRow(
     filter: HistoryFilter,
     onToggleUnread: () -> Unit,
     onToggleStarred: () -> Unit,
+    onToggleSecurity: () -> Unit,
+    onToggleMessages: () -> Unit,
     onToggleHideQuiet: () -> Unit,
     onOpenApps: () -> Unit,
     onOpenDates: () -> Unit,
@@ -546,6 +561,18 @@ private fun FilterChipRow(
             onClick = onToggleStarred,
             label = { Text("Starred") },
             leadingIcon = { Icon(Icons.Filled.Star, null, Modifier.size(16.dp)) },
+        )
+        FilterChip(
+            selected = filter.signalKind == SignalKind.SECURITY,
+            onClick = onToggleSecurity,
+            label = { Text("OTP / Security") },
+            leadingIcon = { Icon(Icons.Filled.Lock, null, Modifier.size(16.dp)) },
+        )
+        FilterChip(
+            selected = filter.signalKind == SignalKind.MESSAGE,
+            onClick = onToggleMessages,
+            label = { Text("Messages") },
+            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Chat, null, Modifier.size(16.dp)) },
         )
         FilterChip(
             selected = filter.hideQuietHours,
@@ -690,6 +717,29 @@ private fun NotificationRow(
                     // persisted, so there is nothing to reply from here yet and
                     // no label claiming otherwise.
                 }
+
+                val otp = remember(record.id, record.title, record.body) {
+                    NotificationClassifier.extractOtp(record)
+                }
+                if (otp != null) {
+                    val clipboard = LocalClipboardManager.current
+                    val ctx = LocalContext.current
+                    AssistChip(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(otp))
+                            android.widget.Toast.makeText(ctx, "Copied $otp", android.widget.Toast.LENGTH_SHORT)
+                                .show()
+                        },
+                        label = { Text("Copy $otp") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                }
             }
 
             IconButton(onClick = onToggleStar) {
@@ -807,7 +857,7 @@ private fun DetailSheet(
                     Icon(Icons.Filled.ContentCopy, contentDescription = "Copy text")
                 }
                 IconButton(onClick = onOpenApp) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = "Open app")
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open app")
                 }
                 IconButton(onClick = onToggleStar) {
                     Icon(

@@ -5,22 +5,22 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.notifvault.app.util.NotificationClassifier
+import com.notifvault.app.util.VaultCrypto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * The local vault: a plain SQLite database holding every captured notification.
+ * The local vault: a SQLite database holding captured notifications with
+ * sensitive text fields encrypted at rest via AES-256-GCM (AndroidKeyStore).
  *
- * Why hand-written SQLite rather than Room:
- *  - Room's annotation processor (KSP) has to be version-matched against the
- *    Kotlin plugin on every single upgrade, and a mismatch breaks the build for
- *    a beginner with no obvious error message.
- *  - The schema here is one table and a handful of queries, so the Room
- *    abstraction buys very little.
  * Everything is local. No network permission is declared anywhere in this app.
  */
-class VaultDb private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+class VaultDb private constructor(
+    context: Context,
+    private val crypto: VaultCrypto,
+    dbName: String? = DB_NAME,
+) : SQLiteOpenHelper(context.applicationContext, dbName, null, DB_VERSION) {
 
     /**
      * Bumped on every write. The UI collects this and re-queries, which is how
@@ -129,9 +129,9 @@ class VaultDb private constructor(context: Context) :
             ).use { c ->
                 if (c.moveToFirst()) {
                     existingId = c.getLong(0)
-                    oldTitle = c.getString(1)
-                    oldBody = c.getString(2)
-                    oldSender = if (c.isNull(3)) null else c.getString(3)
+                    oldTitle = crypto.decrypt(c.getString(1)).orEmpty()
+                    oldBody = crypto.decrypt(c.getString(2)).orEmpty()
+                    oldSender = crypto.decrypt(if (c.isNull(3)) null else c.getString(3))
                     oldRead = c.getInt(4)
                     oldStarred = c.getInt(5)
                 }
@@ -141,11 +141,11 @@ class VaultDb private constructor(context: Context) :
                 put("sbn_key", record.key)
                 put("package_name", record.packageName)
                 put("app_label", record.appLabel)
-                put("title", record.title)
-                put("body", record.body)
-                put("sub_text", record.subText)
-                put("sender", record.sender)
-                put("conversation", record.conversationTitle)
+                put("title", crypto.encrypt(record.title).orEmpty())
+                put("body", crypto.encrypt(record.body).orEmpty())
+                put("sub_text", crypto.encrypt(record.subText))
+                put("sender", crypto.encrypt(record.sender))
+                put("conversation", crypto.encrypt(record.conversationTitle))
                 put("group_key", record.groupKey)
                 put("posted_at", record.postedAt)
                 put("is_ongoing", if (record.isOngoing) 1 else 0)
@@ -222,11 +222,68 @@ class VaultDb private constructor(context: Context) :
         }
     }
 
+    fun markAllRead() {
+        writeExecutor.execute {
+            try {
+                val values = ContentValues().apply { put(COLUMN_READ, 1) }
+                val updated = writableDatabase.update(TABLE, values, "is_read = 0", null)
+                if (updated > 0) touch()
+            } catch (e: Exception) { /* ignore */ }
+        }
+    }
+
     fun deleteAll() {
         writeExecutor.execute {
             try {
                 writableDatabase.delete(TABLE, null, null)
                 touch()
+            } catch (e: Exception) { /* ignore */ }
+        }
+    }
+
+    /** Encrypts any legacy plaintext rows created before AES-GCM storage was enabled. */
+    fun migratePlaintextToEncrypted() {
+        writeExecutor.execute {
+            try {
+                val db = writableDatabase
+                db.beginTransaction()
+                var changed = 0
+                try {
+                    db.rawQuery(
+                        "SELECT id, title, body, sub_text, sender, conversation FROM $TABLE",
+                        null,
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val id = c.getLong(0)
+                            val title = c.getString(1)
+                            val body = c.getString(2)
+                            val subText = if (c.isNull(3)) null else c.getString(3)
+                            val sender = if (c.isNull(4)) null else c.getString(4)
+                            val conv = if (c.isNull(5)) null else c.getString(5)
+
+                            val needsUpgrade = (!title.isNullOrEmpty() && !crypto.isEncrypted(title)) ||
+                                (!body.isNullOrEmpty() && !crypto.isEncrypted(body)) ||
+                                (!subText.isNullOrEmpty() && !crypto.isEncrypted(subText)) ||
+                                (!sender.isNullOrEmpty() && !crypto.isEncrypted(sender)) ||
+                                (!conv.isNullOrEmpty() && !crypto.isEncrypted(conv))
+                            if (!needsUpgrade) continue
+
+                            val values = ContentValues().apply {
+                                put("title", crypto.encrypt(title).orEmpty())
+                                put("body", crypto.encrypt(body).orEmpty())
+                                put("sub_text", crypto.encrypt(subText))
+                                put("sender", crypto.encrypt(sender))
+                                put("conversation", crypto.encrypt(conv))
+                            }
+                            db.update(TABLE, values, "id = ?", arrayOf(id.toString()))
+                            changed++
+                        }
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+                if (changed > 0) touch()
             } catch (e: Exception) { /* ignore */ }
         }
     }
@@ -297,60 +354,91 @@ class VaultDb private constructor(context: Context) :
      * it removes the FTS content-sync triggers, which are the usual source of
      * subtle "search misses rows" bugs.
      */
+    private fun matchesContentFilter(record: NotificationRecord, filter: HistoryFilter): Boolean {
+        val term = filter.text.trim()
+        if (term.isNotEmpty() && !record.searchableText().contains(term, ignoreCase = true)) {
+            return false
+        }
+        val targetKind = filter.signalKind
+        if (targetKind != null && NotificationClassifier.classify(record) != targetKind) {
+            return false
+        }
+        return true
+    }
+
     fun query(
         filter: HistoryFilter,
         limit: Int = PAGE_SIZE,
         offset: Int = 0,
     ): List<NotificationRecord> {
-        val (where, whereArgs) = buildWhere(filter)
+        val (where, whereArgs) = buildNonTextWhere(filter)
+        val needsDecryptFilter = filter.text.trim().isNotEmpty() || filter.signalKind != null
+
+        if (!needsDecryptFilter) {
+            val sql = buildString {
+                append("SELECT * FROM $TABLE")
+                if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
+                append(" ORDER BY posted_at DESC LIMIT ? OFFSET ?")
+            }
+            val args = whereArgs + limit.toString() + offset.toString()
+            return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+                buildList { while (c.moveToNext()) add(c.toRecord()) }
+            }
+        }
 
         val sql = buildString {
             append("SELECT * FROM $TABLE")
             if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
-            append(" ORDER BY posted_at DESC LIMIT ? OFFSET ?")
+            append(" ORDER BY posted_at DESC")
         }
-        val args = whereArgs + limit.toString() + offset.toString()
-
-        return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
-            buildList { while (c.moveToNext()) add(c.toRecord()) }
+        return readableDatabase.rawQuery(sql, whereArgs.toTypedArray()).use { c ->
+            val out = mutableListOf<NotificationRecord>()
+            var matched = 0
+            while (c.moveToNext()) {
+                val rec = c.toRecord()
+                if (matchesContentFilter(rec, filter)) {
+                    if (matched >= offset) {
+                        out += rec
+                        if (out.size >= limit) break
+                    }
+                    matched++
+                }
+            }
+            out
         }
     }
 
-    /**
-     * How many rows a filter matches, counted by SQLite.
-     *
-     * This replaced `query(filter, limit = 10_000).size`, which allocated one
-     * complete NotificationRecord - every string field - per matching row, on
-     * every keystroke in the search box.
-     */
+    /** How many rows a filter matches. Uses SQL COUNT when no text/signal search is active. */
     fun countMatching(filter: HistoryFilter): Int {
-        val (where, args) = buildWhere(filter)
+        val (where, args) = buildNonTextWhere(filter)
+        val needsDecryptFilter = filter.text.trim().isNotEmpty() || filter.signalKind != null
+        if (!needsDecryptFilter) {
+            val sql = buildString {
+                append("SELECT COUNT(*) FROM $TABLE")
+                if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
+            }
+            return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+        }
         val sql = buildString {
-            append("SELECT COUNT(*) FROM $TABLE")
+            append("SELECT * FROM $TABLE")
             if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
         }
         return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
-            if (c.moveToFirst()) c.getInt(0) else 0
+            var count = 0
+            while (c.moveToNext()) {
+                if (matchesContentFilter(c.toRecord(), filter)) count++
+            }
+            count
         }
     }
 
-    /** Turns a filter into a WHERE clause plus its bind arguments. */
-    private fun buildWhere(filter: HistoryFilter): Pair<List<String>, List<String>> {
+    /** Turns non-text filter criteria into an indexed SQL WHERE clause plus bind arguments. */
+    private fun buildNonTextWhere(filter: HistoryFilter): Pair<List<String>, List<String>> {
         val where = mutableListOf<String>()
         val args = mutableListOf<String>()
 
-        val term = filter.text.trim()
-        if (term.isNotEmpty()) {
-            val escaped = term
-                .replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_")
-            where += "(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR " +
-                "sub_text LIKE ? ESCAPE '\\' OR sender LIKE ? ESCAPE '\\' OR " +
-                "conversation LIKE ? ESCAPE '\\' OR app_label LIKE ? ESCAPE '\\')"
-            val like = "%$escaped%"
-            repeat(6) { args += like }
-        }
         if (filter.packages.isNotEmpty()) {
             where += "package_name IN (${filter.packages.joinToString(",") { "?" }})"
             args += filter.packages.toList()
@@ -468,14 +556,22 @@ class VaultDb private constructor(context: Context) :
 
     /** Every record matching [filter], oldest first - used by the exporters. */
     fun exportMatching(filter: HistoryFilter): List<NotificationRecord> {
-        val (where, args) = buildWhere(filter)
+        val (where, args) = buildNonTextWhere(filter)
+        val needsDecryptFilter = filter.text.trim().isNotEmpty() || filter.signalKind != null
         val sql = buildString {
             append("SELECT * FROM $TABLE")
             if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
             append(" ORDER BY posted_at ASC")
         }
         return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
-            buildList { while (c.moveToNext()) add(c.toRecord()) }
+            buildList {
+                while (c.moveToNext()) {
+                    val rec = c.toRecord()
+                    if (!needsDecryptFilter || matchesContentFilter(rec, filter)) {
+                        add(rec)
+                    }
+                }
+            }
         }
     }
 
@@ -486,11 +582,11 @@ class VaultDb private constructor(context: Context) :
         key = getString(getColumnIndexOrThrow("sbn_key")),
         packageName = getString(getColumnIndexOrThrow("package_name")),
         appLabel = getString(getColumnIndexOrThrow("app_label")),
-        title = getString(getColumnIndexOrThrow("title")),
-        body = getString(getColumnIndexOrThrow("body")),
-        subText = nullableString("sub_text"),
-        sender = nullableString("sender"),
-        conversationTitle = nullableString("conversation"),
+        title = crypto.decrypt(getString(getColumnIndexOrThrow("title"))).orEmpty(),
+        body = crypto.decrypt(getString(getColumnIndexOrThrow("body"))).orEmpty(),
+        subText = crypto.decrypt(nullableString("sub_text")),
+        sender = crypto.decrypt(nullableString("sender")),
+        conversationTitle = crypto.decrypt(nullableString("conversation")),
         groupKey = nullableString("group_key"),
         postedAt = getLong(getColumnIndexOrThrow("posted_at")),
         isOngoing = getInt(getColumnIndexOrThrow("is_ongoing")) == 1,
@@ -526,7 +622,11 @@ class VaultDb private constructor(context: Context) :
 
         fun get(context: Context): VaultDb =
             instance ?: synchronized(this) {
-                instance ?: VaultDb(context).also { instance = it }
+                instance ?: VaultDb(context, VaultCrypto.forAndroidKeyStore()).also { instance = it }
             }
+
+        @androidx.annotation.VisibleForTesting
+        fun createForTest(context: Context, crypto: VaultCrypto, dbName: String? = null): VaultDb =
+            VaultDb(context, crypto, dbName)
     }
 }

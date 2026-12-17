@@ -1,0 +1,74 @@
+package com.notifvault.app
+
+import android.app.Notification
+import com.notifvault.app.data.NotificationRecord
+import com.notifvault.app.util.NotificationClassifier
+import com.notifvault.app.util.SignalKind
+import com.notifvault.app.util.VaultCrypto
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import javax.crypto.KeyGenerator
+
+class VaultCryptoAndClassifierTest {
+
+    private fun testCrypto(): VaultCrypto {
+        val kg = KeyGenerator.getInstance("AES").apply { init(256) }
+        val key = kg.generateKey()
+        return VaultCrypto { key }
+    }
+
+    private fun record(
+        title: String = "",
+        body: String = "",
+        sender: String? = null,
+        category: String? = null,
+    ) = NotificationRecord(
+        key = "k",
+        packageName = "com.example",
+        appLabel = "App",
+        title = title,
+        body = body,
+        sender = sender,
+        category = category,
+        postedAt = 1_700_000_000_000L,
+    )
+
+    @Test
+    fun `aes gcm crypto uses random iv, roundtrips utf8, and ignores tampered payloads`() {
+        val crypto = testCrypto()
+        val a = crypto.encrypt("Hello 🔐")!!
+        val b = crypto.encrypt("Hello 🔐")!!
+
+        assertTrue(crypto.isEncrypted(a))
+        assertNotEquals(a, b)
+        assertEquals("Hello 🔐", crypto.decrypt(a))
+        assertEquals("Hello 🔐", crypto.decrypt(b))
+        assertEquals("legacy plaintext", crypto.decrypt("legacy plaintext"))
+        assertNull(crypto.decrypt(null))
+        assertEquals("", crypto.decrypt("enc:v1:not-valid-base64!!!"))
+        assertEquals("", crypto.decrypt("enc:v1:AAAA"))
+    }
+
+    @Test
+    fun `classifier extracts otps accurately without flagging calendar years`() {
+        val otpRec = record(title = "Bank Alert", body = "Your verification code is 482910. Valid 5m.")
+        val pinRec = record(title = "Login", body = "OTP: 7391")
+        val yearRec = record(title = "Calendar", body = "Quarterly review in 2026 at 10am")
+        val msgRec = record(title = "Alice", body = "Lunch?", sender = "Alice")
+        val promoRec = record(title = "Store", body = "50% off flash sale today only", category = Notification.CATEGORY_PROMO)
+
+        assertEquals("482910", NotificationClassifier.extractOtp(otpRec))
+        assertEquals("7391", NotificationClassifier.extractOtp(pinRec))
+        assertNull(NotificationClassifier.extractOtp(yearRec))
+        assertFalse(NotificationClassifier.classify(yearRec) == SignalKind.SECURITY)
+
+        assertEquals(SignalKind.SECURITY, NotificationClassifier.classify(otpRec))
+        assertEquals(SignalKind.MESSAGE, NotificationClassifier.classify(msgRec))
+        assertEquals(SignalKind.PROMO, NotificationClassifier.classify(promoRec))
+        assertEquals(SignalKind.GENERAL, NotificationClassifier.classify(yearRec))
+    }
+}

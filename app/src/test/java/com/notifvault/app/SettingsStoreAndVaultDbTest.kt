@@ -1,5 +1,6 @@
 package com.notifvault.app
 
+import android.content.ContentValues
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.notifvault.app.data.HistoryFilter
@@ -7,6 +8,8 @@ import com.notifvault.app.data.NotificationRecord
 import com.notifvault.app.data.SettingsStore
 import com.notifvault.app.data.TrackMode
 import com.notifvault.app.data.VaultDb
+import com.notifvault.app.util.SignalKind
+import com.notifvault.app.util.VaultCrypto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.Calendar
+import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -23,6 +27,7 @@ class SettingsStoreAndVaultDbTest {
 
     private lateinit var context: Context
     private lateinit var settings: SettingsStore
+    private lateinit var crypto: VaultCrypto
     private lateinit var db: VaultDb
 
     @Before
@@ -32,10 +37,9 @@ class SettingsStoreAndVaultDbTest {
         settings.ignoreKeywords = emptySet()
         settings.hiddenPackages = emptySet()
         settings.quietHoursEnabled = false
-        db = VaultDb.get(context)
-        db.deleteAll()
-        // Wait for async deleteAll to settle on writeExecutor
-        db.sweep(retentionDays = 0, maxStored = 0, now = System.currentTimeMillis())
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        crypto = VaultCrypto { key }
+        db = VaultDb.createForTest(context, crypto, dbName = null)
     }
 
     private fun record(
@@ -44,6 +48,7 @@ class SettingsStoreAndVaultDbTest {
         appLabel: String = "Messenger",
         title: String = "Title",
         body: String = "Body",
+        sender: String? = null,
         postedAt: Long = System.currentTimeMillis(),
         isRead: Boolean = false,
         starred: Boolean = false,
@@ -53,6 +58,7 @@ class SettingsStoreAndVaultDbTest {
         appLabel = appLabel,
         title = title,
         body = body,
+        sender = sender,
         postedAt = postedAt,
         isRead = isRead,
         starred = starred,
@@ -86,46 +92,98 @@ class SettingsStoreAndVaultDbTest {
     }
 
     @Test
-    fun `vault db preserves read and starred state on upsert and escapes like wildcards`() {
+    fun `vault db encrypts sensitive columns, preserves flags, searches decrypted text, and filters signalKind`() {
         val initial = record(
             key = "k-1",
             title = "100% match_check",
-            body = "Special \\ backslash",
+            body = "Your verification code is 482910",
             isRead = true,
             starred = true,
         )
         db.saveSync(initial, preserveReadState = true)
-        db.saveSync(record(key = "k-2", pkg = "com.hidden", title = "Noise"), preserveReadState = true)
+        db.saveSync(
+            record(key = "k-2", pkg = "com.hidden", title = "Noise", body = "Hidden row"),
+            preserveReadState = true,
+        )
+        db.saveSync(
+            record(key = "k-3", pkg = "com.chat", title = "Alice", body = "Hey!", sender = "Alice"),
+            preserveReadState = true,
+        )
 
-        // Same content re-post preserves starred and read flags
+        // Raw SQLite column must hold ciphertext, not plaintext
+        db.readableDatabase.rawQuery(
+            "SELECT title, body FROM notifications WHERE sbn_key = ?",
+            arrayOf("k-1"),
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertTrue(c.getString(0).startsWith("enc:v1:"))
+            assertTrue(c.getString(1).startsWith("enc:v1:"))
+            assertFalse(c.getString(1).contains("482910"))
+        }
+
+        // Same content re-post preserves starred and read flags even after decryption
         db.saveSync(
             initial.copy(isRead = false, starred = false),
             preserveReadState = false,
         )
-        val stored = db.query(HistoryFilter(text = "100%"))
+        val stored = db.query(HistoryFilter(text = "482910"))
         assertEquals(1, stored.size)
         assertTrue(stored.first().isRead)
         assertTrue(stored.first().starred)
 
-        // Wildcard '%' in search must not match 'Noise'
+        // Literal substring check and excludedPackages filter
         assertEquals(1, db.countMatching(HistoryFilter(text = "%")))
         assertEquals(1, db.countMatching(HistoryFilter(text = "match_check")))
         assertEquals(0, db.countMatching(HistoryFilter(text = "matchXcheck")))
 
-        // Excluded packages are filtered in SQL
-        val visible = db.query(HistoryFilter(excludedPackages = setOf("com.hidden")))
-        assertEquals(1, visible.size)
-        assertEquals("com.example.msg", visible.first().packageName)
+        val securityOnly = db.query(
+            HistoryFilter(excludedPackages = setOf("com.hidden"), signalKind = SignalKind.SECURITY),
+        )
+        assertEquals(listOf("k-1"), securityOnly.map { it.key })
+
+        val messagesOnly = db.query(
+            HistoryFilter(excludedPackages = setOf("com.hidden"), signalKind = SignalKind.MESSAGE),
+        )
+        assertEquals(listOf("k-3"), messagesOnly.map { it.key })
     }
 
     @Test
-    fun `vault db sweep enforces maxStored cap`() {
-        val base = 1_700_000_000_000L
+    fun `vault db migrates legacy plaintext rows, marks all read, and enforces maxStored cap`() {
+        // Insert a legacy unencrypted row directly via SQL
+        db.writableDatabase.insertOrThrow(
+            "notifications",
+            null,
+            ContentValues().apply {
+                put("sbn_key", "legacy-1")
+                put("package_name", "com.legacy")
+                put("app_label", "Legacy")
+                put("title", "Legacy secret")
+                put("body", "Plaintext body")
+                put("posted_at", 1_700_000_000_000L)
+                put("is_read", 0)
+            },
+        )
+        db.migratePlaintextToEncrypted()
+        db.markAllRead()
+        // Wait for writeExecutor to flush
+        db.sweep(retentionDays = 0, maxStored = 0, now = System.currentTimeMillis())
+
+        db.readableDatabase.rawQuery(
+            "SELECT title, is_read FROM notifications WHERE sbn_key = ?",
+            arrayOf("legacy-1"),
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertTrue(c.getString(0).startsWith("enc:v1:"))
+            assertEquals(1, c.getInt(1))
+        }
+        assertEquals(1, db.query(HistoryFilter(text = "Plaintext body")).size)
+
+        val base = 1_700_000_001_000L
         repeat(5) { idx ->
             db.saveSync(record(key = "cap-$idx", postedAt = base + idx * 1000L))
         }
         val removed = db.sweep(retentionDays = 0, maxStored = 2, now = base + 10_000L)
-        assertEquals(3, removed)
+        assertEquals(4, removed)
         assertEquals(2, db.countAll())
     }
 

@@ -13,7 +13,9 @@ import com.notifvault.app.data.SettingsStore
 import com.notifvault.app.data.TrackMode
 import com.notifvault.app.data.VaultDb
 import com.notifvault.app.service.CaptureBus
+import com.notifvault.app.util.NotificationClassifier
 import com.notifvault.app.util.PinHasher
+import com.notifvault.app.util.SignalKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -208,6 +210,20 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                         cursor = cursor.plusDays(1)
                     }
                 }
+                val windowRecords = db.exportMatching(
+                    HistoryFilter(
+                        excludedPackages = excluded,
+                        from = since,
+                        to = now,
+                    ),
+                )
+                val signalMap = SignalKind.entries.associateWith { 0 }.toMutableMap()
+                var quiet = 0
+                windowRecords.forEach { rec ->
+                    val kind = NotificationClassifier.classify(rec)
+                    signalMap[kind] = (signalMap[kind] ?: 0) + 1
+                    if (rec.duringQuietHours) quiet++
+                }
                 AnalyticsState(
                     windowDays = days,
                     topApps = db.topApps(since, excludedPackages = excluded),
@@ -215,6 +231,8 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     hourly = db.hourlyHistogram(since, excluded),
                     daily = filledDaily,
                     totalInWindow = db.countBetween(since, now, excluded),
+                    signalCounts = signalMap,
+                    quietCount = quiet,
                 )
             }
         }
@@ -255,6 +273,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _filter.value = _filter.value.copy(hideQuietHours = value)
     }
 
+    fun toggleSignalFilter(kind: SignalKind) {
+        val current = _filter.value.signalKind
+        _filter.value = _filter.value.copy(signalKind = if (current == kind) null else kind)
+    }
+
     fun clearFilter() {
         _filter.value = HistoryFilter(excludedPackages = settings.hiddenPackages)
     }
@@ -267,6 +290,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleRead(record: NotificationRecord) {
         db.setRead(record.id, !record.isRead)
+    }
+
+    fun markAllRead() {
+        db.markAllRead()
     }
 
     fun delete(record: NotificationRecord) {
@@ -434,6 +461,8 @@ data class AnalyticsState(
     val hourly: IntArray = IntArray(24),
     val daily: List<Pair<String, Int>> = emptyList(),
     val totalInWindow: Int = 0,
+    val signalCounts: Map<SignalKind, Int> = emptyMap(),
+    val quietCount: Int = 0,
 ) {
     // IntArray gives no structural equality, so compare contents for the
     // Compose recomposition check.
@@ -445,7 +474,9 @@ data class AnalyticsState(
             activeAppCount == other.activeAppCount &&
             hourly.contentEquals(other.hourly) &&
             daily == other.daily &&
-            totalInWindow == other.totalInWindow
+            totalInWindow == other.totalInWindow &&
+            signalCounts == other.signalCounts &&
+            quietCount == other.quietCount
     }
 
     override fun hashCode(): Int {
@@ -455,6 +486,8 @@ data class AnalyticsState(
         result = 31 * result + hourly.contentHashCode()
         result = 31 * result + daily.hashCode()
         result = 31 * result + totalInWindow
+        result = 31 * result + signalCounts.hashCode()
+        result = 31 * result + quietCount
         return result
     }
 }
