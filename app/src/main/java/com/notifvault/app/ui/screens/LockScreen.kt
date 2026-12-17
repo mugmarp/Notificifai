@@ -64,8 +64,7 @@ fun LockScreen(
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
     var verifying by remember { mutableStateOf(false) }
-    var failedAttempts by remember { mutableIntStateOf(0) }
-    var cooldownSeconds by remember { mutableIntStateOf(0) }
+    var cooldownSeconds by remember { mutableIntStateOf(viewModel.remainingLockoutSeconds()) }
     val canUseBiometrics = biometricEnabled && activity != null &&
         remember { viewModel.hasBiometricsAvailable() }
 
@@ -83,7 +82,7 @@ fun LockScreen(
             ContextCompat.getMainExecutor(host),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    failedAttempts = 0
+                    viewModel.clearLockout()
                     cooldownSeconds = 0
                     onUnlocked()
                 }
@@ -99,7 +98,7 @@ fun LockScreen(
             },
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Notification Vault")
+            .setTitle("Unlock Noticifai")
             .setSubtitle("Confirm it's you to see your history")
             .setAllowedAuthenticators(
                 BiometricManagerCompat.AUTHENTICATORS,
@@ -127,7 +126,7 @@ fun LockScreen(
                 tint = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = "Notification Vault is locked",
+                text = "Noticifai is locked",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
@@ -164,14 +163,10 @@ fun LockScreen(
                             val matched = viewModel.verifyPin(candidate)
                             verifying = false
                             if (matched) {
-                                failedAttempts = 0
                                 cooldownSeconds = 0
                                 onUnlocked()
                             } else {
-                                failedAttempts += 1
-                                if (failedAttempts >= 5) {
-                                    cooldownSeconds = 30
-                                }
+                                cooldownSeconds = viewModel.recordFailedPinAttempt()
                                 error = true
                                 pin = ""
                             }

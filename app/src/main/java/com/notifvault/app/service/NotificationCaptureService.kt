@@ -16,7 +16,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Live state of the listener connection, so the UI can show a clear banner. */
 object CaptureBus {
@@ -138,6 +137,9 @@ class NotificationCaptureService : NotificationListenerService() {
     private suspend fun handlePosted(sbn: StatusBarNotification, seed: Boolean) {
         if (!settings.masterEnabled) return
         if (sbn.packageName == packageName) return
+        val notification = sbn.notification ?: return
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if (isOngoingProgressUpdate(notification, sbn.isOngoing)) return
 
         when (settings.modeFor(sbn.packageName)) {
             TrackMode.NEVER -> return
@@ -152,6 +154,16 @@ class NotificationCaptureService : NotificationListenerService() {
         try { db.saveSync(record, preserveReadState = seed) } catch (e: Exception) { }
         CaptureBus.noteCaptured()
         maybeSweep()
+    }
+
+    private fun isOngoingProgressUpdate(notification: Notification, isOngoing: Boolean): Boolean {
+        if (!isOngoing) return false
+        val extras = notification.extras ?: return false
+        val max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+        if (max <= 0) return false
+        val current = extras.getInt(Notification.EXTRA_PROGRESS, 0)
+        val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+        return indeterminate || current < max
     }
 
     /** Flattens a StatusBarNotification into the flat record the vault stores. */
@@ -172,7 +184,7 @@ class NotificationCaptureService : NotificationListenerService() {
         val textLines = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             ?.joinToString("\n") { it.toString() }
 
-        val body = listOfNotNull(
+        val rawBody = listOfNotNull(
             bigText?.takeIf { it.isNotBlank() },
             normalText?.takeIf { it.isNotBlank() },
             textLines?.takeIf { it.isNotBlank() },
@@ -188,6 +200,7 @@ class NotificationCaptureService : NotificationListenerService() {
         ).firstOrNull { it.isNotBlank() }.orEmpty()
 
         val messaging = extractMessaging(extras)
+        val body = rawBody.ifBlank { messaging.third.orEmpty() }
 
         val actionLabels = notification.actions
             ?.mapNotNull { it?.title?.toString()?.takeIf(String::isNotBlank) }
@@ -223,16 +236,18 @@ class NotificationCaptureService : NotificationListenerService() {
     }
 
     /**
-     * Pulls the sender name and group title out of a MessagingStyle
-     * notification, which is how WhatsApp, SMS and Slack label their messages.
-     * Returns sender to group-title.
+     * Pulls the sender name, group title, and fallback message lines out of a
+     * MessagingStyle notification (WhatsApp, SMS, Slack, etc.).
      */
     private fun extractMessaging(
         extras: android.os.Bundle?,
-    ): Pair<String?, String?> {
+    ): Triple<String?, String?, String?> {
         val conversation = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
 
-        val sender: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        var sender: String? = null
+        var messageText: String? = null
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val messages: List<Notification.MessagingStyle.Message> = try {
                 @Suppress("DEPRECATION")
                 val raw = extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
@@ -244,31 +259,42 @@ class NotificationCaptureService : NotificationListenerService() {
             } catch (e: Exception) {
                 emptyList()
             }
-            messages.asReversed().firstNotNullOfOrNull { m ->
+            sender = messages.asReversed().firstNotNullOfOrNull { m ->
                 @Suppress("DEPRECATION")
                 (m.senderPerson?.name?.toString() ?: m.sender?.toString())
                     ?.takeIf { it.isNotBlank() }
             }
+            messageText = messages
+                .mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }
+                .distinct()
+                .joinToString("\n")
+                .takeIf { it.isNotBlank() }
         } else {
             try {
                 @Suppress("DEPRECATION")
                 val raw = extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
-                raw?.reversed()?.firstNotNullOfOrNull { item ->
-                    val bundle = item as? android.os.Bundle ?: return@firstNotNullOfOrNull null
-                    val personName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        @Suppress("DEPRECATION")
-                        bundle.getParcelable<android.app.Person>("sender_person")?.name?.toString()
-                    } else {
-                        null
+                if (raw != null) {
+                    sender = raw.reversed().firstNotNullOfOrNull { item ->
+                        val bundle = item as? android.os.Bundle ?: return@firstNotNullOfOrNull null
+                        val personName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            @Suppress("DEPRECATION")
+                            bundle.getParcelable<android.app.Person>("sender_person")?.name?.toString()
+                        } else {
+                            null
+                        }
+                        (personName ?: bundle.getCharSequence("sender")?.toString())
+                            ?.takeIf { it.isNotBlank() }
                     }
-                    (personName ?: bundle.getCharSequence("sender")?.toString())
-                        ?.takeIf { it.isNotBlank() }
+                    messageText = raw.mapNotNull { item ->
+                        val bundle = item as? android.os.Bundle ?: return@mapNotNull null
+                        bundle.getCharSequence("text")?.toString()?.takeIf(String::isNotBlank)
+                    }.distinct().joinToString("\n").takeIf { it.isNotBlank() }
                 }
             } catch (e: Exception) {
-                null
+                sender = null
             }
         }
-        return sender to conversation
+        return Triple(sender, conversation, messageText)
     }
 
     // ------------------------------------------------------------- retention

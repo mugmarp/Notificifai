@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -163,7 +163,14 @@ fun HistoryScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { searchVisible = !searchVisible }) {
+                    IconButton(onClick = {
+                        if (searchVisible) {
+                            searchVisible = false
+                            searchText = ""
+                        } else {
+                            searchVisible = true
+                        }
+                    }) {
                         Icon(
                             imageVector = if (searchVisible) Icons.Filled.Close else Icons.Filled.Search,
                             contentDescription = if (searchVisible) "Close search" else "Search",
@@ -224,6 +231,13 @@ fun HistoryScreen(
                         .focusRequester(focusRequester),
                     placeholder = { Text("Search text, sender, app...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = if (searchText.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { searchText = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    } else null,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
@@ -272,10 +286,22 @@ fun HistoryScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(
+                    itemsIndexed(
                         items = visibleRecords,
-                        key = { it.id },
-                    ) { record ->
+                        key = { _, record -> record.id },
+                    ) { index, record ->
+                        val header = TimeFormat.dayHeader(record.postedAt)
+                        val prevHeader = visibleRecords.getOrNull(index - 1)
+                            ?.let { TimeFormat.dayHeader(it.postedAt) }
+                        if (index == 0 || header != prevHeader) {
+                            Text(
+                                text = header,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = if (index == 0) 4.dp else 10.dp, bottom = 2.dp),
+                            )
+                        }
                         NotificationRow(
                             record = record,
                             onClick = { detail = record },
@@ -374,7 +400,7 @@ fun HistoryScreen(
                 if (filter.packages.isNotEmpty()) {
                     TextButton(
                         onClick = {
-                            filter.packages.forEach { viewModel.togglePackageFilter(it) }
+                            viewModel.clearPackageFilter()
                             showAppFilter = false
                         },
                     ) { Text("Clear app filter") }
@@ -390,6 +416,7 @@ fun HistoryScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -399,16 +426,16 @@ fun HistoryScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
-                val now = System.currentTimeMillis()
                 listOf(
-                    Triple("Last hour", now - 60L * 60L * 1000L, now),
-                    Triple("Last 24 hours", now - DAY_MS, now),
-                    Triple("Last 7 days", now - 7 * DAY_MS, now),
-                    Triple("Last 30 days", now - 30 * DAY_MS, now),
-                ).forEach { (label, from, to) ->
+                    "Last hour" to 60L * 60L * 1000L,
+                    "Last 24 hours" to DAY_MS,
+                    "Last 7 days" to 7 * DAY_MS,
+                    "Last 30 days" to 30 * DAY_MS,
+                ).forEach { (label, spanMs) ->
                     TextButton(
                         onClick = {
-                            viewModel.setDateRange(from, to)
+                            val now = System.currentTimeMillis()
+                            viewModel.setDateRange(now - spanMs, now)
                             showDateFilter = false
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -427,6 +454,8 @@ fun HistoryScreen(
 
     // --------------------------------------------------------- detail sheet
 
+    val context = LocalContext.current
+
     detail?.let { record ->
         DetailSheet(
             record = record,
@@ -441,7 +470,11 @@ fun HistoryScreen(
             },
             onOpenApp = {
                 if (!viewModel.launchApp(record.packageName)) {
-                    detail = null
+                    android.widget.Toast.makeText(
+                        context,
+                        "Cannot open this app",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
                 }
             },
             onDelete = {
@@ -763,7 +796,11 @@ private fun DetailSheet(
 
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(onClick = {
-                    clipboard.setText(AnnotatedString(record.body))
+                    val copyText = listOf(record.title, record.body)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n")
+                        .ifBlank { record.appLabel }
+                    clipboard.setText(AnnotatedString(copyText))
                     android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT)
                         .show()
                 }) {
@@ -795,7 +832,7 @@ private fun DetailSheet(
                 shape = MaterialTheme.shapes.small,
             ) {
                 Text(
-                    text = "Stored on this device only. Notification Vault has no internet " +
+                    text = "Stored on this device only. Noticifai has no internet " +
                         "permission and never uploads anything.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -385,18 +385,34 @@ class VaultDb private constructor(context: Context) :
             buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
         }
 
-    fun distinctAppCount(since: Long): Int =
-        readableDatabase.rawQuery(
-            "SELECT COUNT(DISTINCT package_name) FROM $TABLE WHERE posted_at >= ?",
-            arrayOf(since.toString()),
+    private fun excludedClause(excludedPackages: Set<String>): Pair<String, List<String>> =
+        if (excludedPackages.isEmpty()) "" to emptyList()
+        else {
+            val placeholders = excludedPackages.joinToString(",") { "?" }
+            " AND package_name NOT IN ($placeholders)" to excludedPackages.toList()
+        }
+
+    fun distinctAppCount(since: Long, excludedPackages: Set<String> = emptySet()): Int {
+        val (exclSql, exclArgs) = excludedClause(excludedPackages)
+        val args = (listOf(since.toString()) + exclArgs).toTypedArray()
+        return readableDatabase.rawQuery(
+            "SELECT COUNT(DISTINCT package_name) FROM $TABLE WHERE posted_at >= ?$exclSql",
+            args,
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    }
 
     /** Busiest apps since [since], for the Analytics screen. */
-    fun topApps(since: Long, limit: Int = 20): List<AppCount> =
-        readableDatabase.rawQuery(
+    fun topApps(
+        since: Long,
+        limit: Int = 20,
+        excludedPackages: Set<String> = emptySet(),
+    ): List<AppCount> {
+        val (exclSql, exclArgs) = excludedClause(excludedPackages)
+        val args = (listOf(since.toString()) + exclArgs + limit.toString()).toTypedArray()
+        return readableDatabase.rawQuery(
             "SELECT package_name, MAX(app_label) AS label, COUNT(*) AS n FROM $TABLE " +
-                "WHERE posted_at >= ? GROUP BY package_name ORDER BY n DESC LIMIT ?",
-            arrayOf(since.toString(), limit.toString()),
+                "WHERE posted_at >= ?$exclSql GROUP BY package_name ORDER BY n DESC LIMIT ?",
+            args,
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
@@ -404,14 +420,17 @@ class VaultDb private constructor(context: Context) :
                 }
             }
         }
+    }
 
     /** How many notifications landed in each hour-of-day bucket since [since]. */
-    fun hourlyHistogram(since: Long): IntArray {
+    fun hourlyHistogram(since: Long, excludedPackages: Set<String> = emptySet()): IntArray {
         val buckets = IntArray(24)
+        val (exclSql, exclArgs) = excludedClause(excludedPackages)
+        val args = (listOf(since.toString()) + exclArgs).toTypedArray()
         readableDatabase.rawQuery(
             "SELECT CAST(strftime('%H', posted_at / 1000, 'unixepoch', 'localtime') AS INTEGER) " +
-                "AS h, COUNT(*) FROM $TABLE WHERE posted_at >= ? GROUP BY h",
-            arrayOf(since.toString()),
+                "AS h, COUNT(*) FROM $TABLE WHERE posted_at >= ?$exclSql GROUP BY h",
+            args,
         ).use { c ->
             while (c.moveToNext()) {
                 val hour = c.getInt(0)
@@ -422,20 +441,30 @@ class VaultDb private constructor(context: Context) :
     }
 
     /** Per-day counts, oldest first, for the analytics sparkline. */
-    fun dailyCounts(since: Long, until: Long): List<Pair<String, Int>> =
-        readableDatabase.rawQuery(
+    fun dailyCounts(
+        since: Long,
+        until: Long,
+        excludedPackages: Set<String> = emptySet(),
+    ): List<Pair<String, Int>> {
+        val (exclSql, exclArgs) = excludedClause(excludedPackages)
+        val args = (listOf(since.toString(), until.toString()) + exclArgs).toTypedArray()
+        return readableDatabase.rawQuery(
             "SELECT date(posted_at / 1000, 'unixepoch', 'localtime') AS d, COUNT(*) " +
-                "FROM $TABLE WHERE posted_at >= ? AND posted_at <= ? GROUP BY d ORDER BY d ASC",
-            arrayOf(since.toString(), until.toString()),
+                "FROM $TABLE WHERE posted_at >= ? AND posted_at <= ?$exclSql GROUP BY d ORDER BY d ASC",
+            args,
         ).use { c ->
             buildList { while (c.moveToNext()) add(c.getString(0) to c.getInt(1)) }
         }
+    }
 
-    fun countBetween(from: Long, to: Long): Int =
-        readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM $TABLE WHERE posted_at >= ? AND posted_at <= ?",
-            arrayOf(from.toString(), to.toString()),
+    fun countBetween(from: Long, to: Long, excludedPackages: Set<String> = emptySet()): Int {
+        val (exclSql, exclArgs) = excludedClause(excludedPackages)
+        val args = (listOf(from.toString(), to.toString()) + exclArgs).toTypedArray()
+        return readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE WHERE posted_at >= ? AND posted_at <= ?$exclSql",
+            args,
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    }
 
     /** Every record matching [filter], oldest first - used by the exporters. */
     fun exportMatching(filter: HistoryFilter): List<NotificationRecord> {

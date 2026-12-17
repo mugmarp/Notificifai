@@ -46,9 +46,10 @@ import com.notifvault.app.ui.components.StatTile
 @Composable
 fun AnalyticsScreen(viewModel: VaultViewModel) {
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
+    val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val dbRevision by viewModel.dbRevision.collectAsStateWithLifecycle()
 
-    LaunchedEffect(dbRevision) {
+    LaunchedEffect(dbRevision, settings.hiddenPackages) {
         viewModel.refreshAnalytics(analytics.windowDays)
     }
 
@@ -113,29 +114,33 @@ fun AnalyticsScreen(viewModel: VaultViewModel) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatTile(
-                            value = state.totalInWindow.toString(),
-                            caption = "Notifications",
-                            modifier = Modifier.weight(1f),
-                        )
-                        StatTile(
-                            value = state.activeAppCount.toString(),
-                            caption = "Apps",
-                            modifier = Modifier.weight(1f),
-                        )
-                        StatTile(
-                            value = busiestApp?.appLabel?.take(8) ?: "-",
-                            caption = "Loudest",
-                            modifier = Modifier.weight(1f),
-                            accent = MaterialTheme.colorScheme.tertiary,
-                        )
-                        StatTile(
-                            value = peakHour?.let { "%02d:00".format(it) } ?: "-",
-                            caption = "Peak hour",
-                            modifier = Modifier.weight(1f),
-                            accent = MaterialTheme.colorScheme.secondary,
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StatTile(
+                                value = state.totalInWindow.toString(),
+                                caption = "Notifications",
+                                modifier = Modifier.weight(1f),
+                            )
+                            StatTile(
+                                value = state.activeAppCount.toString(),
+                                caption = "Apps",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StatTile(
+                                value = busiestApp?.appLabel?.take(12) ?: "-",
+                                caption = "Loudest",
+                                modifier = Modifier.weight(1f),
+                                accent = MaterialTheme.colorScheme.tertiary,
+                            )
+                            StatTile(
+                                value = peakHour?.let { "%02d:00".format(it) } ?: "-",
+                                caption = "Peak hour",
+                                modifier = Modifier.weight(1f),
+                                accent = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
                     }
                 }
 
@@ -308,7 +313,7 @@ private fun DailyBars(
     val max = daily.maxOfOrNull { it.second }?.takeIf { it > 0 } ?: 1
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (daily.size > 31) 1.dp else 2.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         daily.forEach { (_, count) ->

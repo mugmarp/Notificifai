@@ -128,4 +128,25 @@ class SettingsStoreAndVaultDbTest {
         assertEquals(3, removed)
         assertEquals(2, db.countAll())
     }
+
+    @Test
+    fun `analytics queries exclude hidden packages and lockout state persists`() {
+        val now = System.currentTimeMillis()
+        db.saveSync(record(key = "vis-1", pkg = "com.visible", appLabel = "Visible", postedAt = now - 1_000L))
+        db.saveSync(record(key = "hid-1", pkg = "com.hidden", appLabel = "Hidden", postedAt = now - 500L))
+        val excluded = setOf("com.hidden")
+
+        assertEquals(1, db.distinctAppCount(now - 60_000L, excluded))
+        assertEquals(1, db.countBetween(now - 60_000L, now, excluded))
+        assertEquals(listOf("com.visible"), db.topApps(now - 60_000L, excludedPackages = excluded).map { it.packageName })
+        assertEquals(1, db.hourlyHistogram(now - 60_000L, excluded).sum())
+        assertEquals(1, db.dailyCounts(now - 60_000L, now, excluded).sumOf { it.second })
+
+        settings.lockFailedAttempts = 5
+        settings.lockoutUntilMillis = now + 30_000L
+        assertEquals(5, settings.lockFailedAttempts)
+        assertTrue(settings.lockoutUntilMillis > now)
+        settings.lockFailedAttempts = 0
+        settings.lockoutUntilMillis = 0L
+    }
 }

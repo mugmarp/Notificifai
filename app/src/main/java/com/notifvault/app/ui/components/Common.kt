@@ -1,6 +1,5 @@
 package com.notifvault.app.ui.components
 
-import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +16,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -65,9 +63,6 @@ object TimeFormat {
             else -> dayMonthYear.format(instant)
         }
     }
-
-    fun clock(epochMillis: Long): String =
-        timeOfDay.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 
     fun full(epochMillis: Long): String =
         fullStamp.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
@@ -277,21 +272,6 @@ fun Pill(
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
-
-/** Context wrapper so screens can resolve labels without threading it manually. */
-@Composable
-fun rememberAppLabel(packageName: String): String {
-    val context = LocalContext.current
-    return remember(packageName) { resolveLabel(context, packageName) }
-}
-
-private fun resolveLabel(context: Context, packageName: String): String =
-    try {
-        val info = context.packageManager.getApplicationInfo(packageName, 0)
-        context.packageManager.getApplicationLabel(info).toString()
-    } catch (e: Exception) {
-        packageName
-    }
 
 /** A right-aligned label/value pair for settings rows. */
 @Composable

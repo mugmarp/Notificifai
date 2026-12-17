@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,9 +31,11 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -110,18 +113,31 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var accessGranted by remember { mutableStateOf(NotificationAccess.isGranted(context)) }
     var unlocked by rememberSaveable { mutableStateOf(false) }
-    var suppressNextLock by remember { mutableStateOf(false) }
+    var pendingExternalFlow by rememberSaveable { mutableStateOf(false) }
+    var suppressedStopAt by rememberSaveable { mutableLongStateOf(0L) }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     accessGranted = NotificationAccess.isGranted(context)
-                    suppressNextLock = false
+                    if (suppressedStopAt > 0L &&
+                        System.currentTimeMillis() - suppressedStopAt > 120_000L
+                    ) {
+                        unlocked = false
+                    }
+                    pendingExternalFlow = false
+                    suppressedStopAt = 0L
                     viewModel.refreshSettings()
                 }
                 Lifecycle.Event.ON_STOP -> {
                     val changingConfig = (context as? FragmentActivity)?.isChangingConfigurations == true
-                    if (!changingConfig && !suppressNextLock) unlocked = false
+                    if (!changingConfig) {
+                        if (pendingExternalFlow) {
+                            suppressedStopAt = System.currentTimeMillis()
+                        } else {
+                            unlocked = false
+                        }
+                    }
                 }
                 else -> Unit
             }
@@ -158,14 +174,22 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
 
     val csvLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(Exporter.Format.CSV.mimeType),
-    ) { uri -> uri?.let { writeExport(context, it, Exporter.Format.CSV) } }
+    ) { uri ->
+        pendingExternalFlow = false
+        suppressedStopAt = 0L
+        uri?.let { writeExport(context, it, Exporter.Format.CSV) }
+    }
 
     val jsonLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(Exporter.Format.JSON.mimeType),
-    ) { uri -> uri?.let { writeExport(context, it, Exporter.Format.JSON) } }
+    ) { uri ->
+        pendingExternalFlow = false
+        suppressedStopAt = 0L
+        uri?.let { writeExport(context, it, Exporter.Format.JSON) }
+    }
 
     fun startExport(format: Exporter.Format) {
-        suppressNextLock = true
+        pendingExternalFlow = true
         val name = Exporter.fileName(format)
         when (format) {
             Exporter.Format.CSV -> csvLauncher.launch(name)
@@ -196,6 +220,19 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
             onUnlocked = { unlocked = true },
         )
         return
+    }
+
+    if (!settings.hasSeenWelcome) {
+        WelcomeDialog(
+            accessGranted = accessGranted,
+            onContinue = { viewModel.markWelcomeSeen() },
+            onGrantAccess = {
+                viewModel.markWelcomeSeen()
+                pendingExternalFlow = true
+                runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
+                    .onFailure { context.startActivity(NotificationAccess.appSettingsIntent(context)) }
+            },
+        )
     }
 
     // ---------------------------------------------------------------- layout
@@ -231,7 +268,7 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
             if (!accessGranted) {
                 GrantAccessBanner(
                     onGrant = {
-                        suppressNextLock = true
+                        pendingExternalFlow = true
                         runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
                             .onFailure { context.startActivity(NotificationAccess.appSettingsIntent(context)) }
                     },
@@ -320,4 +357,36 @@ private fun GrantAccessBanner(onGrant: () -> Unit, modifier: Modifier = Modifier
             }
         }
     }
+}
+
+@Composable
+private fun WelcomeDialog(
+    accessGranted: Boolean,
+    onContinue: () -> Unit,
+    onGrantAccess: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onContinue,
+        icon = { Icon(Icons.Filled.Shield, contentDescription = null) },
+        title = { Text("How Noticifai handles your data") },
+        text = {
+            Text(
+                text = "Noticifai uses Android Notification Access to read incoming " +
+                    "notification titles, message text, sender names, and timestamps so " +
+                    "you can search and review them later.\n\n" +
+                    "Everything stays in a local database on this device. Noticifai " +
+                    "has no internet permission, never uploads your data, and lets you " +
+                    "exclude apps or delete history anytime.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            Button(onClick = if (accessGranted) onContinue else onGrantAccess) {
+                Text(if (accessGranted) "Continue" else "Continue & Grant Access")
+            }
+        },
+        dismissButton = if (!accessGranted) {
+            { TextButton(onClick = onContinue) { Text("Later") } }
+        } else null,
+    )
 }

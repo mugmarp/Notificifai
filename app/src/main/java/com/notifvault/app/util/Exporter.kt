@@ -26,7 +26,7 @@ object Exporter {
     private val fileStampFormat = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
     private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
 
-    fun fileName(format: Format, prefix: String = "notification-vault"): String =
+    fun fileName(format: Format, prefix: String = "noticifai"): String =
         "$prefix-${fileStampFormat.format(Instant.now().atZone(ZoneId.systemDefault()))}.${format.extension}"
 
     fun writeTo(records: List<NotificationRecord>, format: Format, out: OutputStream) {
@@ -83,7 +83,7 @@ object Exporter {
 
     private fun writeJson(records: List<NotificationRecord>, out: Appendable) {
         out.append("{\n")
-        out.append("  \"generator\": \"Notification Vault\",\n")
+        out.append("  \"generator\": \"Noticifai\",\n")
         out.append("  \"exported_at\": \"${iso(System.currentTimeMillis())}\",\n")
         out.append("  \"count\": ${records.size},\n")
         out.append("  \"notifications\": [\n")

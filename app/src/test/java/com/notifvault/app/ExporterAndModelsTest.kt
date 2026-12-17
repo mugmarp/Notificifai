@@ -45,8 +45,10 @@ class ExporterAndModelsTest {
         Exporter.writeTo(listOf(sampleRecord()), Exporter.Format.JSON, out)
         val json = out.toString(Charsets.UTF_8.name())
         assertTrue(json.contains("\"count\": 1"))
+        assertTrue(json.contains("\"generator\": \"Noticifai\""))
         assertTrue(json.contains("\"body\": \"Hello \\\"world\\\"\\nLine 2\\\\path\\t!\""))
         assertTrue(json.contains("\"starred\": true"))
+        assertTrue(Exporter.fileName(Exporter.Format.CSV).startsWith("noticifai-"))
     }
 
     @Test

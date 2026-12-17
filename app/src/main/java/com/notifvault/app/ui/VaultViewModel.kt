@@ -41,6 +41,7 @@ data class SettingsState(
     val appLockEnabled: Boolean = false,
     val biometricUnlockEnabled: Boolean = false,
     val hasPin: Boolean = false,
+    val hasSeenWelcome: Boolean = true,
     val totalStored: Int = 0,
 )
 
@@ -166,6 +167,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         appLockEnabled = settings.appLockEnabled,
         biometricUnlockEnabled = settings.biometricUnlockEnabled,
         hasPin = settings.pinHash.isNotEmpty(),
+        hasSeenWelcome = settings.hasSeenWelcome,
         totalStored = 0,
     )
 
@@ -192,8 +194,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val since = now - days * 24L * 60L * 60L * 1000L
+            val excluded = settings.hiddenPackages
             _analytics.value = withContext(Dispatchers.IO) {
-                val rawDaily = db.dailyCounts(since, now).toMap()
+                val rawDaily = db.dailyCounts(since, now, excluded).toMap()
                 val zone = java.time.ZoneId.systemDefault()
                 val endDate = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
                 val startDate = endDate.minusDays((days - 1).coerceAtLeast(0).toLong())
@@ -207,11 +210,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 AnalyticsState(
                     windowDays = days,
-                    topApps = db.topApps(since),
-                    activeAppCount = db.distinctAppCount(since),
-                    hourly = db.hourlyHistogram(since),
+                    topApps = db.topApps(since, excludedPackages = excluded),
+                    activeAppCount = db.distinctAppCount(since, excluded),
+                    hourly = db.hourlyHistogram(since, excluded),
                     daily = filledDaily,
-                    totalInWindow = db.countBetween(since, now),
+                    totalInWindow = db.countBetween(since, now, excluded),
                 )
             }
         }
@@ -228,6 +231,12 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _filter.value = _filter.value.copy(
             packages = if (pkg in current) current - pkg else current + pkg,
         )
+    }
+
+    fun clearPackageFilter() {
+        if (_filter.value.packages.isNotEmpty()) {
+            _filter.value = _filter.value.copy(packages = emptySet())
+        }
     }
 
     fun setDateRange(from: Long?, to: Long?) {
@@ -324,12 +333,45 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         update {
             settings.pinHash = hash
             settings.appLockEnabled = true
+            settings.lockFailedAttempts = 0
+            settings.lockoutUntilMillis = 0L
         }
+    }
+
+    fun removePin() = update {
+        settings.pinHash = ""
+        settings.lockFailedAttempts = 0
+        settings.lockoutUntilMillis = 0L
+        if (!settings.biometricUnlockEnabled) {
+            settings.appLockEnabled = false
+        }
+    }
+
+    fun remainingLockoutSeconds(): Int {
+        val diff = settings.lockoutUntilMillis - System.currentTimeMillis()
+        if (diff <= 0L) return 0
+        return ((diff + 999L) / 1000L).toInt()
+    }
+
+    fun recordFailedPinAttempt(): Int {
+        val attempts = settings.lockFailedAttempts + 1
+        settings.lockFailedAttempts = attempts
+        if (attempts >= 5) {
+            settings.lockoutUntilMillis = System.currentTimeMillis() + 30_000L
+        }
+        return remainingLockoutSeconds()
+    }
+
+    fun clearLockout() {
+        settings.lockFailedAttempts = 0
+        settings.lockoutUntilMillis = 0L
     }
 
     /** Checks a typed PIN against the stored PBKDF2 hash off the main thread. */
     suspend fun verifyPin(pin: String): Boolean = withContext(Dispatchers.Default) {
-        settings.pinHash.isNotEmpty() && PinHasher.verify(pin, settings.pinHash)
+        val matched = settings.pinHash.isNotEmpty() && PinHasher.verify(pin, settings.pinHash)
+        if (matched) clearLockout()
+        matched
     }
 
     /** True when the device has a fingerprint, face, or device credential set up. */

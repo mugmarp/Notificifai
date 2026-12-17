@@ -60,6 +60,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var keywordInput by remember { mutableStateOf("") }
     var showPinDialog by remember { mutableStateOf(false) }
+    var pendingPinAction by remember { mutableStateOf<PinAuthAction?>(null) }
     var showClearDialog by remember { mutableStateOf(false) }
     var retention by remember(settings.retentionDays) {
         mutableStateOf(settings.retentionDays.toFloat())
@@ -260,10 +261,12 @@ fun SettingsScreen(
                         Switch(
                             checked = settings.appLockEnabled,
                             onCheckedChange = { enabled ->
-                                if (enabled && !settings.hasPin && !settings.biometricUnlockEnabled) {
-                                    showPinDialog = true
-                                } else {
-                                    viewModel.setAppLockEnabled(enabled)
+                                when {
+                                    enabled && !settings.hasPin && !settings.biometricUnlockEnabled ->
+                                        showPinDialog = true
+                                    !enabled && settings.hasPin ->
+                                        pendingPinAction = PinAuthAction.DISABLE_LOCK
+                                    else -> viewModel.setAppLockEnabled(enabled)
                                 }
                             },
                         )
@@ -279,15 +282,34 @@ fun SettingsScreen(
                     trailing = {
                         Switch(
                             checked = settings.biometricUnlockEnabled,
-                            onCheckedChange = viewModel::setBiometricEnabled,
+                            onCheckedChange = { enabled ->
+                                if (!enabled && !settings.hasPin && settings.appLockEnabled) {
+                                    viewModel.setBiometricEnabled(false)
+                                    viewModel.setAppLockEnabled(false)
+                                } else {
+                                    viewModel.setBiometricEnabled(enabled)
+                                }
+                            },
                             enabled = viewModel.hasBiometricsAvailable(),
                         )
                     },
                 )
                 Button(
-                    onClick = { showPinDialog = true },
+                    onClick = {
+                        if (settings.hasPin) {
+                            pendingPinAction = PinAuthAction.CHANGE_PIN
+                        } else {
+                            showPinDialog = true
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (settings.hasPin) "Change PIN" else "Set PIN") }
+                if (settings.hasPin) {
+                    OutlinedButton(
+                        onClick = { pendingPinAction = PinAuthAction.REMOVE_PIN },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Remove PIN") }
+                }
             }
 
             // ----------------------------------------------------------- data
@@ -317,13 +339,33 @@ fun SettingsScreen(
             }
 
             Text(
-                text = "Notification Vault · everything stored in a local SQLite database " +
+                text = "Noticifai · everything stored in a local SQLite database " +
                     "on this device.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),
             )
         }
+    }
+
+    pendingPinAction?.let { action ->
+        VerifyCurrentPinDialog(
+            title = when (action) {
+                PinAuthAction.DISABLE_LOCK -> "Turn off app lock?"
+                PinAuthAction.CHANGE_PIN -> "Verify current PIN"
+                PinAuthAction.REMOVE_PIN -> "Remove PIN?"
+            },
+            verify = viewModel::verifyPin,
+            onDismiss = { pendingPinAction = null },
+            onVerified = {
+                pendingPinAction = null
+                when (action) {
+                    PinAuthAction.DISABLE_LOCK -> viewModel.setAppLockEnabled(false)
+                    PinAuthAction.CHANGE_PIN -> showPinDialog = true
+                    PinAuthAction.REMOVE_PIN -> viewModel.removePin()
+                }
+            },
+        )
     }
 
     if (showPinDialog) {
@@ -450,6 +492,76 @@ private fun PinDialog(
                     onDismiss()
                 }
             }) { Text(if (stage == 0) "Cancel" else "Back") }
+        },
+    )
+}
+
+private enum class PinAuthAction {
+    DISABLE_LOCK,
+    CHANGE_PIN,
+    REMOVE_PIN,
+}
+
+@Composable
+private fun VerifyCurrentPinDialog(
+    title: String,
+    verify: suspend (String) -> Boolean,
+    onDismiss: () -> Unit,
+    onVerified: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var input by remember { mutableStateOf("") }
+    var wrongPin by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter your current PIN to confirm.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { value ->
+                        input = value.filter(Char::isDigit).take(8)
+                        wrongPin = false
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                )
+                if (wrongPin) {
+                    Text(
+                        text = "Incorrect PIN.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (checking || input.isEmpty()) return@TextButton
+                    checking = true
+                    val candidate = input
+                    scope.launch {
+                        val ok = verify(candidate)
+                        checking = false
+                        if (ok) onVerified() else {
+                            wrongPin = true
+                            input = ""
+                        }
+                    }
+                },
+                enabled = input.length >= 4 && !checking,
+            ) { Text("Confirm") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }

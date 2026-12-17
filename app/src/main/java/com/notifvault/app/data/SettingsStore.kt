@@ -139,6 +139,14 @@ class SettingsStore private constructor(context: Context) {
         get() = prefs.getString(KEY_PIN_HASH, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_PIN_HASH, value).apply()
 
+    var lockFailedAttempts: Int
+        get() = prefs.getInt(KEY_LOCK_FAILED_ATTEMPTS, 0)
+        set(value) = prefs.edit().putInt(KEY_LOCK_FAILED_ATTEMPTS, value).apply()
+
+    var lockoutUntilMillis: Long
+        get() = prefs.getLong(KEY_LOCKOUT_UNTIL, 0L)
+        set(value) = prefs.edit().putLong(KEY_LOCKOUT_UNTIL, value).apply()
+
     // ----------------------------------------------------------------- misc
 
     var hasSeenWelcome: Boolean
@@ -164,6 +172,8 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_LOCK_ENABLED = "lock_enabled"
         private const val KEY_BIOMETRIC = "biometric"
         private const val KEY_PIN_HASH = "pin_hash"
+        private const val KEY_LOCK_FAILED_ATTEMPTS = "lock_failed_attempts"
+        private const val KEY_LOCKOUT_UNTIL = "lockout_until"
         private const val KEY_SEEN_WELCOME = "seen_welcome"
         private const val KEY_LAST_SWEEP = "last_sweep"
 

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "NotificationVault"
+rootProject.name = "Noticifai"
 include(":app")
