@@ -232,31 +232,40 @@ class NotificationCaptureService : NotificationListenerService() {
     ): Pair<String?, String?> {
         val conversation = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
 
-        // Notification.Message was replaced by MessagingStyle.Message, which
-        // ships a helper that does the array conversion safely.
-        val messages: List<Notification.MessagingStyle.Message> = try {
-            @Suppress("DEPRECATION")
-            val raw = extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
-            if (raw == null) {
+        val sender: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val messages: List<Notification.MessagingStyle.Message> = try {
+                @Suppress("DEPRECATION")
+                val raw = extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
+                if (raw == null) {
+                    emptyList()
+                } else {
+                    Notification.MessagingStyle.Message.getMessagesFromBundleArray(raw)
+                }
+            } catch (e: Exception) {
                 emptyList()
-            } else {
-                Notification.MessagingStyle.Message.getMessagesFromBundleArray(raw)
             }
-        } catch (e: Exception) {
-            emptyList()
-        }
-
-        // Walk backwards so the most recent message supplies the sender name.
-        var sender: String? = null
-        for (m in messages.asReversed()) {
-            val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                m.senderPerson?.name?.toString()
-            } else {
+            messages.asReversed().firstNotNullOfOrNull { m ->
+                @Suppress("DEPRECATION")
+                (m.senderPerson?.name?.toString() ?: m.sender?.toString())
+                    ?.takeIf { it.isNotBlank() }
+            }
+        } else {
+            try {
+                @Suppress("DEPRECATION")
+                val raw = extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
+                raw?.reversed()?.firstNotNullOfOrNull { item ->
+                    val bundle = item as? android.os.Bundle ?: return@firstNotNullOfOrNull null
+                    val personName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        @Suppress("DEPRECATION")
+                        bundle.getParcelable<android.app.Person>("sender_person")?.name?.toString()
+                    } else {
+                        null
+                    }
+                    (personName ?: bundle.getCharSequence("sender")?.toString())
+                        ?.takeIf { it.isNotBlank() }
+                }
+            } catch (e: Exception) {
                 null
-            } ?: m.sender?.toString()
-            if (!name.isNullOrBlank()) {
-                sender = name
-                break
             }
         }
         return sender to conversation

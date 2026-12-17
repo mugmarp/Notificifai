@@ -110,16 +110,18 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var accessGranted by remember { mutableStateOf(NotificationAccess.isGranted(context)) }
     var unlocked by rememberSaveable { mutableStateOf(false) }
+    var suppressNextLock by remember { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     accessGranted = NotificationAccess.isGranted(context)
+                    suppressNextLock = false
                     viewModel.refreshSettings()
                 }
                 Lifecycle.Event.ON_STOP -> {
                     val changingConfig = (context as? FragmentActivity)?.isChangingConfigurations == true
-                    if (!changingConfig) unlocked = false
+                    if (!changingConfig && !suppressNextLock) unlocked = false
                 }
                 else -> Unit
             }
@@ -163,6 +165,7 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
     ) { uri -> uri?.let { writeExport(context, it, Exporter.Format.JSON) } }
 
     fun startExport(format: Exporter.Format) {
+        suppressNextLock = true
         val name = Exporter.fileName(format)
         when (format) {
             Exporter.Format.CSV -> csvLauncher.launch(name)
@@ -228,6 +231,7 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
             if (!accessGranted) {
                 GrantAccessBanner(
                     onGrant = {
+                        suppressNextLock = true
                         runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
                             .onFailure { context.startActivity(NotificationAccess.appSettingsIntent(context)) }
                     },

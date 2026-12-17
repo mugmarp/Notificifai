@@ -63,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -110,8 +111,8 @@ fun HistoryScreen(
     val hasMore by viewModel.hasMore.collectAsStateWithLifecycle()
     val paging by viewModel.paging.collectAsStateWithLifecycle()
 
-    var searchVisible by remember { mutableStateOf(false) }
-    var searchText by remember { mutableStateOf("") }
+    var searchVisible by rememberSaveable { mutableStateOf(filter.text.isNotEmpty()) }
+    var searchText by rememberSaveable { mutableStateOf(filter.text) }
     var showAppFilter by remember { mutableStateOf(false) }
     var showDateFilter by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<NotificationRecord?>(null) }

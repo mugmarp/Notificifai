@@ -44,6 +44,11 @@ class VaultDb private constructor(context: Context) :
 
     // ------------------------------------------------------------- lifecycle
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -336,9 +341,14 @@ class VaultDb private constructor(context: Context) :
 
         val term = filter.text.trim()
         if (term.isNotEmpty()) {
-            where += "(title LIKE ? OR body LIKE ? OR sub_text LIKE ? OR sender LIKE ? " +
-                "OR conversation LIKE ? OR app_label LIKE ?)"
-            val like = "%$term%"
+            val escaped = term
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            where += "(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR " +
+                "sub_text LIKE ? ESCAPE '\\' OR sender LIKE ? ESCAPE '\\' OR " +
+                "conversation LIKE ? ESCAPE '\\' OR app_label LIKE ? ESCAPE '\\')"
+            val like = "%$escaped%"
             repeat(6) { args += like }
         }
         if (filter.packages.isNotEmpty()) {

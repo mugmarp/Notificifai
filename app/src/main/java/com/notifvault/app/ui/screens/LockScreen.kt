@@ -133,51 +133,53 @@ fun LockScreen(
                 modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
             )
             Text(
-                text = "Enter your PIN to continue",
+                text = if (hasPin) "Enter your PIN to continue" else "Confirm your identity to continue",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            PinDots(
-                length = pin.length,
-                hasError = error,
-                modifier = Modifier.padding(vertical = 24.dp),
-            )
+            if (hasPin) {
+                PinDots(
+                    length = pin.length,
+                    hasError = error,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
 
-            Keypad(
-                onDigit = {
-                    if (!verifying && cooldownSeconds == 0 && pin.length < 8) {
-                        pin += it
-                        error = false
-                    }
-                },
-                onBackspace = {
-                    if (!verifying && pin.isNotEmpty()) pin = pin.dropLast(1)
-                    error = false
-                },
-                onSubmit = {
-                    if (verifying || cooldownSeconds > 0 || pin.isEmpty()) return@Keypad
-                    verifying = true
-                    val candidate = pin
-                    scope.launch {
-                        val matched = viewModel.verifyPin(candidate)
-                        verifying = false
-                        if (matched) {
-                            failedAttempts = 0
-                            cooldownSeconds = 0
-                            onUnlocked()
-                        } else {
-                            failedAttempts += 1
-                            if (failedAttempts >= 5) {
-                                cooldownSeconds = 30
-                            }
-                            error = true
-                            pin = ""
+                Keypad(
+                    onDigit = {
+                        if (!verifying && cooldownSeconds == 0 && pin.length < 8) {
+                            pin += it
+                            error = false
                         }
-                    }
-                },
-                submitEnabled = pin.isNotEmpty() && hasPin && !verifying && cooldownSeconds == 0,
-            )
+                    },
+                    onBackspace = {
+                        if (!verifying && pin.isNotEmpty()) pin = pin.dropLast(1)
+                        error = false
+                    },
+                    onSubmit = {
+                        if (verifying || cooldownSeconds > 0 || pin.isEmpty()) return@Keypad
+                        verifying = true
+                        val candidate = pin
+                        scope.launch {
+                            val matched = viewModel.verifyPin(candidate)
+                            verifying = false
+                            if (matched) {
+                                failedAttempts = 0
+                                cooldownSeconds = 0
+                                onUnlocked()
+                            } else {
+                                failedAttempts += 1
+                                if (failedAttempts >= 5) {
+                                    cooldownSeconds = 30
+                                }
+                                error = true
+                                pin = ""
+                            }
+                        }
+                    },
+                    submitEnabled = pin.isNotEmpty() && !verifying && cooldownSeconds == 0,
+                )
+            }
 
             if (canUseBiometrics) {
                 TextButton(onClick = { attemptBiometric() }) {
