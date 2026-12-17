@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.notifvault.app.data.AppCatalog
 import com.notifvault.app.data.AppCount
 import com.notifvault.app.data.HistoryFilter
+import com.notifvault.app.data.InstalledApp
 import com.notifvault.app.data.NotificationRecord
 import com.notifvault.app.data.SettingsStore
 import com.notifvault.app.data.TrackMode
@@ -51,7 +52,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- filter
 
-    private val _filter = MutableStateFlow(HistoryFilter())
+    private val _filter = MutableStateFlow(HistoryFilter(excludedPackages = settings.hiddenPackages))
     val filter: StateFlow<HistoryFilter> = _filter.asStateFlow()
 
     // --------------------------------------------------------------- paging
@@ -79,7 +80,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             // arriving notification does not collapse the user's scroll
             // position or discard the pages they had scrolled back through.
             db.revision.drop(1).collect {
-                reloadLoadedSpan()
+                reloadLock.withLock { reloadLoadedSpan() }
                 val count = withContext(Dispatchers.IO) { db.countAll() }
                 _settingsState.value = _settingsState.value.copy(totalStored = count)
             }
@@ -171,7 +172,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-reads settings and adds the one value that needs a blocking DB hit. */
     private suspend fun loadSettings() {
         val count = withContext(Dispatchers.IO) { db.countAll() }
-        _settingsState.value = readSettings().copy(totalStored = count)
+        val snap = readSettings().copy(totalStored = count)
+        _settingsState.value = snap
+        if (_filter.value.excludedPackages != snap.hiddenPackages) {
+            _filter.value = _filter.value.copy(excludedPackages = snap.hiddenPackages)
+        }
     }
 
     fun refreshSettings() {
@@ -229,7 +234,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearFilter() {
-        _filter.value = HistoryFilter()
+        _filter.value = HistoryFilter(excludedPackages = settings.hiddenPackages)
     }
 
     // ----------------------------------------------------------------- record
@@ -274,7 +279,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         settings.quietEndMinutes = endMinutes
     }
 
-    fun setAppMode(pkg: String, mode: TrackMode) = update { settings.setMode(pkg, mode) }
+    fun setAppMode(pkg: String, mode: TrackMode) {
+        _appRules.value = _appRules.value + (pkg to mode)
+        update { settings.setMode(pkg, mode) }
+    }
 
     fun addIgnoreKeyword(keyword: String) = update {
         val trimmed = keyword.trim()
@@ -287,7 +295,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleHidden(pkg: String) = update {
         val current = settings.hiddenPackages
-        settings.hiddenPackages = if (pkg in current) current - pkg else current + pkg
+        val next = if (pkg in current) current - pkg else current + pkg
+        settings.hiddenPackages = next
+        _filter.value = _filter.value.copy(excludedPackages = next)
     }
 
     fun setAppLockEnabled(value: Boolean) = update { settings.appLockEnabled = value }
@@ -296,11 +306,18 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         settings.biometricUnlockEnabled = value
     }
 
-    fun setPinHash(hash: String) = update { settings.pinHash = hash }
+    suspend fun saveNewPin(pin: String) {
+        val hash = withContext(Dispatchers.Default) { PinHasher.hash(pin) }
+        update {
+            settings.pinHash = hash
+            settings.appLockEnabled = true
+        }
+    }
 
-    /** Checks a typed PIN against the stored PBKDF2 hash. */
-    fun verifyPin(pin: String): Boolean =
+    /** Checks a typed PIN against the stored PBKDF2 hash off the main thread. */
+    suspend fun verifyPin(pin: String): Boolean = withContext(Dispatchers.Default) {
         settings.pinHash.isNotEmpty() && PinHasher.verify(pin, settings.pinHash)
+    }
 
     /** True when the device has a fingerprint, face, or device credential set up. */
     fun hasBiometricsAvailable(): Boolean =
@@ -311,15 +328,27 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun markWelcomeSeen() = update { settings.hasSeenWelcome = true }
 
-    // ------------------------------------------------------------------ utils
+    // ------------------------------------------------------------------ apps
 
-    fun appMode(pkg: String): TrackMode = settings.modeFor(pkg)
+    private val _installedApps = MutableStateFlow<List<InstalledApp>>(emptyList())
+    val installedApps: StateFlow<List<InstalledApp>> = _installedApps.asStateFlow()
+
+    private val _appRules = MutableStateFlow<Map<String, TrackMode>>(emptyMap())
+    val appRules: StateFlow<Map<String, TrackMode>> = _appRules.asStateFlow()
+
+    fun refreshApps() {
+        viewModelScope.launch {
+            val (apps, rules) = withContext(Dispatchers.IO) {
+                catalog.installedApps() to settings.allRules()
+            }
+            _installedApps.value = apps
+            _appRules.value = rules
+        }
+    }
 
     fun appLabel(pkg: String): String = catalog.labelFor(pkg)
 
     fun launchApp(pkg: String): Boolean = catalog.launch(pkg)
-
-    fun installedApps() = catalog.installedApps()
 
     /** Records for the export picker, honouring the current filter's date range. */
     suspend fun recordsForExport(): List<NotificationRecord> = withContext(Dispatchers.IO) {

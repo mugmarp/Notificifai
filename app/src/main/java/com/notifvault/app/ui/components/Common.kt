@@ -28,66 +28,73 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.util.LruCache
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.graphics.drawable.toBitmap
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Human-friendly timestamps used across the History and Detail screens. */
 object TimeFormat {
 
-    private val timeOfDay = SimpleDateFormat("HH:mm", Locale.getDefault())
-    private val dayMonth = SimpleDateFormat("d MMM", Locale.getDefault())
-    private val dayMonthYear = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-    private val fullStamp = SimpleDateFormat("d MMM yyyy, HH:mm:ss", Locale.getDefault())
+    private val timeOfDay = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+    private val dayMonth = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+    private val dayMonthYear = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
+    private val fullStamp = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm:ss", Locale.getDefault())
 
     /** "now", "4 min ago", "Yesterday 21:03", "3 Mar 09:14". */
     fun relative(epochMillis: Long, now: Long = System.currentTimeMillis()): String {
         val diff = now - epochMillis
+        val zone = ZoneId.systemDefault()
+        val instant = Instant.ofEpochMilli(epochMillis).atZone(zone)
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val date = instant.toLocalDate()
         return when {
             diff < 60_000 -> "now"
             diff < 3_600_000 -> "${diff / 60_000} min ago"
-            isYesterday(epochMillis, now) -> "Yesterday ${timeOfDay.format(Date(epochMillis))}"
-            isToday(epochMillis, now) -> timeOfDay.format(Date(epochMillis))
-            isSameYear(epochMillis, now) -> "${dayMonth.format(Date(epochMillis))} " +
-                timeOfDay.format(Date(epochMillis))
-            else -> dayMonthYear.format(Date(epochMillis))
+            date == today.minusDays(1) -> "Yesterday ${timeOfDay.format(instant)}"
+            date == today -> timeOfDay.format(instant)
+            date.year == today.year -> "${dayMonth.format(instant)} ${timeOfDay.format(instant)}"
+            else -> dayMonthYear.format(instant)
         }
     }
 
-    fun clock(epochMillis: Long): String = timeOfDay.format(Date(epochMillis))
+    fun clock(epochMillis: Long): String =
+        timeOfDay.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 
-    fun full(epochMillis: Long): String = fullStamp.format(Date(epochMillis))
+    fun full(epochMillis: Long): String =
+        fullStamp.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 
     /** Sticky header text for the grouped History list. */
-    fun dayHeader(epochMillis: Long, now: Long = System.currentTimeMillis()): String = when {
-        isToday(epochMillis, now) -> "Today"
-        isYesterday(epochMillis, now) -> "Yesterday"
-        isSameYear(epochMillis, now) -> dayMonth.format(Date(epochMillis))
-        else -> dayMonthYear.format(Date(epochMillis))
+    fun dayHeader(epochMillis: Long, now: Long = System.currentTimeMillis()): String {
+        val zone = ZoneId.systemDefault()
+        val date = Instant.ofEpochMilli(epochMillis).atZone(zone).toLocalDate()
+        val today: LocalDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        return when {
+            date == today -> "Today"
+            date == today.minusDays(1) -> "Yesterday"
+            date.year == today.year -> dayMonth.format(date)
+            else -> dayMonthYear.format(date)
+        }
     }
+}
 
-    private fun calendar(millis: Long) =
-        Calendar.getInstance().apply { timeInMillis = millis }
-
-    private fun isToday(a: Long, b: Long): Boolean {
-        val ca = calendar(a)
-        val cb = calendar(b)
-        return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR) &&
-            ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
-    }
-
-    private fun isYesterday(a: Long, b: Long): Boolean =
-        isToday(a, b - 24 * 60 * 60 * 1000L)
-
-    private fun isSameYear(a: Long, b: Long): Boolean =
-        calendar(a).get(Calendar.YEAR) == calendar(b).get(Calendar.YEAR)
+private object AppIconCache {
+    private val cache = LruCache<String, ImageBitmap>(128)
+    fun get(pkg: String): ImageBitmap? = synchronized(cache) { cache.get(pkg) }
+    fun put(pkg: String, bmp: ImageBitmap) = synchronized(cache) { cache.put(pkg, bmp) }
 }
 
 /**
- * An app's launcher icon, loaded lazily and cached for the life of the
- * composition. Falls back to the first letter of the label on a tinted circle
+ * An app's launcher icon, decoded off the main thread and cached across screens.
+ * Falls back to the first letter of the label on a tinted circle
  * if the icon cannot be loaded.
  */
 @Composable
@@ -98,18 +105,28 @@ fun AppIcon(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val bitmap = remember(packageName) {
-        try {
-            val drawable = context.packageManager.getApplicationIcon(packageName)
-            drawable.toBitmap(128, 128).asImageBitmap()
-        } catch (e: Exception) {
-            null
+    val bitmap by produceState<ImageBitmap?>(
+        initialValue = AppIconCache.get(packageName),
+        key1 = packageName,
+    ) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                try {
+                    val drawable = context.packageManager.getApplicationIcon(packageName)
+                    drawable.toBitmap(128, 128).asImageBitmap().also {
+                        AppIconCache.put(packageName, it)
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+            }
         }
     }
 
-    if (bitmap != null) {
+    val loaded = bitmap
+    if (loaded != null) {
         Image(
-            bitmap = bitmap,
+            bitmap = loaded,
             contentDescription = label,
             modifier = modifier.size(size),
         )

@@ -15,6 +15,7 @@ class SettingsStore private constructor(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+    private val rulesLock = Any()
 
     // ---------------------------------------------------------------- capture
 
@@ -26,14 +27,14 @@ class SettingsStore private constructor(context: Context) {
     // ----------------------------------------------------------------- rules
 
     /** Per-app capture rules, stored as "packageName|TRACK_MODE" strings. */
-    fun modeFor(packageName: String): TrackMode {
-        val raw = prefs.getString(KEY_RULES, null) ?: return TrackMode.ALWAYS
+    fun modeFor(packageName: String): TrackMode = synchronized(rulesLock) {
+        val raw = prefs.getString(KEY_RULES, null) ?: return@synchronized TrackMode.ALWAYS
         val prefix = "$packageName|"
-        val hit = raw.split('\n').firstOrNull { it.startsWith(prefix) } ?: return TrackMode.ALWAYS
-        return TrackMode.fromName(hit.removePrefix(prefix))
+        val hit = raw.split('\n').firstOrNull { it.startsWith(prefix) } ?: return@synchronized TrackMode.ALWAYS
+        TrackMode.fromName(hit.removePrefix(prefix))
     }
 
-    fun allRules(): Map<String, TrackMode> =
+    fun allRules(): Map<String, TrackMode> = synchronized(rulesLock) {
         (prefs.getString(KEY_RULES, null) ?: "")
             .split('\n')
             .filter { it.isNotBlank() }
@@ -43,10 +44,13 @@ class SettingsStore private constructor(context: Context) {
                 else line.substring(0, idx) to TrackMode.fromName(line.substring(idx + 1))
             }
             .toMap()
+    }
 
     fun setMode(packageName: String, mode: TrackMode) {
-        val updated = allRules().toMutableMap().apply { put(packageName, mode) }
-        writeRules(updated)
+        synchronized(rulesLock) {
+            val updated = allRules().toMutableMap().apply { put(packageName, mode) }
+            writeRules(updated)
+        }
     }
 
     private fun writeRules(rules: Map<String, TrackMode>) {
@@ -61,7 +65,7 @@ class SettingsStore private constructor(context: Context) {
      * Compared case-insensitively against the full text of the notification.
      */
     var ignoreKeywords: Set<String>
-        get() = prefs.getStringSet(KEY_IGNORE_KEYWORDS, emptySet()).orEmpty()
+        get() = prefs.getStringSet(KEY_IGNORE_KEYWORDS, emptySet())?.toSet().orEmpty()
         set(value) = prefs.edit().putStringSet(KEY_IGNORE_KEYWORDS, value).apply()
 
     fun isIgnored(record: NotificationRecord): Boolean {
@@ -73,7 +77,7 @@ class SettingsStore private constructor(context: Context) {
 
     /** Apps whose notifications are still captured but hidden from the main list. */
     var hiddenPackages: Set<String>
-        get() = prefs.getStringSet(KEY_HIDDEN_PACKAGES, emptySet()).orEmpty()
+        get() = prefs.getStringSet(KEY_HIDDEN_PACKAGES, emptySet())?.toSet().orEmpty()
         set(value) = prefs.edit().putStringSet(KEY_HIDDEN_PACKAGES, value).apply()
 
     // ---------------------------------------------------------- quiet hours

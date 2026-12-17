@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,8 +45,8 @@ import com.notifvault.app.ui.VaultViewModel
 import com.notifvault.app.ui.components.Pill
 import com.notifvault.app.ui.components.SectionCard
 import com.notifvault.app.ui.components.SettingRow
-import com.notifvault.app.util.PinHasher
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -56,6 +57,7 @@ fun SettingsScreen(
 ) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
 
+    val scope = rememberCoroutineScope()
     var keywordInput by remember { mutableStateOf("") }
     var showPinDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -228,7 +230,13 @@ fun SettingsScreen(
                     trailing = {
                         Switch(
                             checked = settings.appLockEnabled,
-                            onCheckedChange = viewModel::setAppLockEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled && !settings.hasPin && !settings.biometricUnlockEnabled) {
+                                    showPinDialog = true
+                                } else {
+                                    viewModel.setAppLockEnabled(enabled)
+                                }
+                            },
                         )
                     },
                 )
@@ -243,7 +251,7 @@ fun SettingsScreen(
                         Switch(
                             checked = settings.biometricUnlockEnabled,
                             onCheckedChange = viewModel::setBiometricEnabled,
-                            enabled = viewModel.hasBiometricsAvailable() && settings.hasPin,
+                            enabled = viewModel.hasBiometricsAvailable(),
                         )
                     },
                 )
@@ -293,9 +301,8 @@ fun SettingsScreen(
         PinDialog(
             onDismiss = { showPinDialog = false },
             onConfirm = { pin ->
-                viewModel.setPinHash(PinHasher.hash(pin))
-                viewModel.setAppLockEnabled(true)
                 showPinDialog = false
+                scope.launch { viewModel.saveNewPin(pin) }
             },
         )
     }
@@ -407,7 +414,12 @@ private fun PinDialog(
         },
         dismissButton = {
             TextButton(onClick = {
-                if (stage == 1) stage = 0 else onDismiss()
+                if (stage == 1) {
+                    stage = 0
+                    second = ""
+                } else {
+                    onDismiss()
+                }
             }) { Text(if (stage == 0) "Cancel" else "Back") }
         },
     )

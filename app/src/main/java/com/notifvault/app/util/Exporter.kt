@@ -1,10 +1,10 @@
 package com.notifvault.app.util
 
 import com.notifvault.app.data.NotificationRecord
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.TimeZone
 
 /**
  * Turns vault records into files the user can keep elsewhere.
@@ -19,11 +19,12 @@ object Exporter {
         JSON("json", "application/json"),
     }
 
-    private val timestampFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-    private val fileStampFormat = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+    private val timestampFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+    private val fileStampFormat = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
+    private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
 
     fun fileName(format: Format, prefix: String = "notification-vault"): String =
-        "$prefix-${fileStampFormat.format(Date())}.${format.extension}"
+        "$prefix-${fileStampFormat.format(Instant.now().atZone(ZoneId.systemDefault()))}.${format.extension}"
 
     fun render(records: List<NotificationRecord>, format: Format): String = when (format) {
         Format.CSV -> toCsv(records)
@@ -116,12 +117,10 @@ object Exporter {
 
     // ------------------------------------------------------------------ dates
 
-    private fun iso(epochMillis: Long): String {
-        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
-        fmt.timeZone = TimeZone.getDefault()
-        return fmt.format(Date(epochMillis))
-    }
+    private fun iso(epochMillis: Long): String =
+        isoFormat.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 
     @Suppress("unused")
-    private fun readable(epochMillis: Long): String = timestampFormat.format(Date(epochMillis))
+    private fun readable(epochMillis: Long): String =
+        timestampFormat.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 }

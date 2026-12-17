@@ -23,8 +23,12 @@ class NotificationVaultApp : Application() {
         // Run the retention sweep on launch as well as on capture, so a device
         // that receives no notifications still ages out its history.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            runCatching {
-                db.sweep(settings.retentionDays, settings.maxStored, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            if (now - settings.lastSweepAt >= 60L * 60L * 1000L) {
+                settings.lastSweepAt = now
+                runCatching {
+                    db.sweep(settings.retentionDays, settings.maxStored, now)
+                }
             }
         }
     }

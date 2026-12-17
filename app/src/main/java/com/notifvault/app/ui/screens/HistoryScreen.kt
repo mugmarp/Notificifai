@@ -136,10 +136,7 @@ fun HistoryScreen(
         if (searchVisible) focusRequester.requestFocus()
     }
 
-    // Apps the user chose to hide are filtered out of the main feed.
-    val visibleRecords = remember(records, settings.hiddenPackages) {
-        records.filterNot { it.packageName in settings.hiddenPackages }
-    }
+    val visibleRecords = records
 
     Scaffold(
         topBar = {
@@ -429,7 +426,7 @@ fun HistoryScreen(
     }
 
     // Keep the detail sheet honest: if the row is deleted elsewhere, close it.
-    LaunchedEffect(visibleRecords.size) {
+    LaunchedEffect(visibleRecords) {
         val open = detail ?: return@LaunchedEffect
         if (visibleRecords.none { it.id == open.id }) detail = null
     }

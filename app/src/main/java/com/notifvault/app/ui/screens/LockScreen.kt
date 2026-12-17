@@ -28,15 +28,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.notifvault.app.ui.VaultViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * The gate in front of the whole app. Shown instead of the navigation host
@@ -52,10 +60,21 @@ fun LockScreen(
     val context = LocalContext.current
     val activity = context as? FragmentActivity
 
+    val scope = rememberCoroutineScope()
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
+    var verifying by remember { mutableStateOf(false) }
+    var failedAttempts by remember { mutableIntStateOf(0) }
+    var cooldownSeconds by remember { mutableIntStateOf(0) }
     val canUseBiometrics = biometricEnabled && activity != null &&
         remember { viewModel.hasBiometricsAvailable() }
+
+    LaunchedEffect(cooldownSeconds) {
+        if (cooldownSeconds > 0) {
+            delay(1_000L)
+            cooldownSeconds -= 1
+        }
+    }
 
     fun attemptBiometric() {
         val host = activity ?: return
@@ -64,6 +83,8 @@ fun LockScreen(
             ContextCompat.getMainExecutor(host),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    failedAttempts = 0
+                    cooldownSeconds = 0
                     onUnlocked()
                 }
 
@@ -124,20 +145,38 @@ fun LockScreen(
             )
 
             Keypad(
-                onDigit = { if (pin.length < 8) { pin += it; error = false } },
+                onDigit = {
+                    if (!verifying && cooldownSeconds == 0 && pin.length < 8) {
+                        pin += it
+                        error = false
+                    }
+                },
                 onBackspace = {
-                    if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                    if (!verifying && pin.isNotEmpty()) pin = pin.dropLast(1)
                     error = false
                 },
                 onSubmit = {
-                    if (viewModel.verifyPin(pin)) {
-                        onUnlocked()
-                    } else {
-                        error = true
-                        pin = ""
+                    if (verifying || cooldownSeconds > 0 || pin.isEmpty()) return@Keypad
+                    verifying = true
+                    val candidate = pin
+                    scope.launch {
+                        val matched = viewModel.verifyPin(candidate)
+                        verifying = false
+                        if (matched) {
+                            failedAttempts = 0
+                            cooldownSeconds = 0
+                            onUnlocked()
+                        } else {
+                            failedAttempts += 1
+                            if (failedAttempts >= 5) {
+                                cooldownSeconds = 30
+                            }
+                            error = true
+                            pin = ""
+                        }
                     }
                 },
-                submitEnabled = pin.isNotEmpty() && hasPin,
+                submitEnabled = pin.isNotEmpty() && hasPin && !verifying && cooldownSeconds == 0,
             )
 
             if (canUseBiometrics) {
@@ -151,7 +190,14 @@ fun LockScreen(
                 }
             }
 
-            if (error) {
+            if (cooldownSeconds > 0) {
+                Text(
+                    text = "Too many attempts. Try again in ${cooldownSeconds}s.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            } else if (error) {
                 Text(
                     text = "That PIN did not match. Try again.",
                     style = MaterialTheme.typography.bodySmall,
@@ -166,10 +212,12 @@ fun LockScreen(
 @Composable
 private fun PinDots(length: Int, hasError: Boolean, modifier: Modifier = Modifier) {
     Row(
-        modifier = modifier,
+        modifier = modifier.semantics {
+            contentDescription = "$length digits entered"
+        },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        repeat(6) { index ->
+        repeat(maxOf(6, length)) { index ->
             val filled = index < length
             Box(
                 modifier = Modifier
@@ -243,6 +291,10 @@ private fun KeypadKey(label: String, onClick: () -> Unit) {
             .size(72.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
+            .semantics {
+                role = Role.Button
+                contentDescription = label
+            }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

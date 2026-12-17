@@ -9,7 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +43,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -108,11 +108,19 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var accessGranted by remember { mutableStateOf(NotificationAccess.isGranted(context)) }
+    var unlocked by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                accessGranted = NotificationAccess.isGranted(context)
-                viewModel.refreshSettings()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    accessGranted = NotificationAccess.isGranted(context)
+                    viewModel.refreshSettings()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    val changingConfig = (context as? FragmentActivity)?.isChangingConfigurations == true
+                    if (!changingConfig) unlocked = false
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -154,7 +162,6 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
 
     // ------------------------------------------------------------------ lock
 
-    var unlocked by remember { mutableStateOf(false) }
     LaunchedEffect(settings.appLockEnabled, settings.hasPin, settings.biometricUnlockEnabled) {
         if (!settings.appLockEnabled ||
             (!settings.hasPin && !settings.biometricUnlockEnabled)

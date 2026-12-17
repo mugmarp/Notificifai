@@ -52,10 +52,13 @@ import com.notifvault.app.ui.components.Pill
 @Composable
 fun AppRulesScreen(viewModel: VaultViewModel) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+    val apps by viewModel.installedApps.collectAsStateWithLifecycle()
+    val rules by viewModel.appRules.collectAsStateWithLifecycle()
 
-    // Reading the installed-app list touches PackageManager, so do it once and
-    // hold it in state rather than recomputing it on every recomposition.
-    val apps = remember { viewModel.installedApps() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        viewModel.refreshApps()
+    }
+
     var query by remember { mutableStateOf("") }
 
     val filtered = remember(apps, query) {
@@ -64,12 +67,6 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
             it.label.contains(query, ignoreCase = true) ||
                 it.packageName.contains(query, ignoreCase = true)
         }
-    }
-
-    // Held in local state so the segmented button reflects a tap immediately,
-    // rather than waiting for the settings snapshot to come back around.
-    var rules by remember {
-        mutableStateOf(apps.associate { it.packageName to viewModel.appMode(it.packageName) })
     }
 
     Scaffold(
@@ -126,7 +123,6 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
                             mode = rules[app.packageName] ?: TrackMode.ALWAYS,
                             hidden = app.packageName in settings.hiddenPackages,
                             onModeChange = { mode ->
-                                rules = rules + (app.packageName to mode)
                                 viewModel.setAppMode(app.packageName, mode)
                             },
                             onToggleHidden = { viewModel.toggleHidden(app.packageName) },

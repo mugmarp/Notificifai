@@ -66,6 +66,7 @@ data class NotificationRecord(
 data class HistoryFilter(
     val text: String = "",
     val packages: Set<String> = emptySet(),
+    val excludedPackages: Set<String> = emptySet(),
     val from: Long? = null,
     val to: Long? = null,
     val onlyUnread: Boolean = false,

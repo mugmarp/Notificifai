@@ -94,13 +94,20 @@ class VaultDb private constructor(context: Context) :
      * here as another callback with an unchanged key. Upserting on that key
      * keeps one row per real-world notification instead of a pile of duplicates.
      */
+    private fun <T> runWriteSync(block: () -> T): T =
+        writeExecutor.submit(java.util.concurrent.Callable { block() }).get()
+
     fun saveAsync(record: NotificationRecord) {
         writeExecutor.execute {
-            try { saveSync(record) } catch (e: Exception) { /* ignore */ }
+            try { saveSyncInternal(record, preserveReadState = true) } catch (e: Exception) { /* ignore */ }
         }
     }
 
     fun saveSync(record: NotificationRecord, preserveReadState: Boolean = true) {
+        runWriteSync { saveSyncInternal(record, preserveReadState) }
+    }
+
+    private fun saveSyncInternal(record: NotificationRecord, preserveReadState: Boolean) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -224,6 +231,12 @@ class VaultDb private constructor(context: Context) :
      * rows until the table is back under the hard cap. Returns rows removed.
      */
     fun sweep(retentionDays: Int, maxStored: Int, now: Long): Int = try {
+        runWriteSync { sweepInternal(retentionDays, maxStored, now) }
+    } catch (e: Exception) {
+        0
+    }
+
+    private fun sweepInternal(retentionDays: Int, maxStored: Int, now: Long): Int {
         var removed = 0
         if (retentionDays > 0) {
             val cutoff = now - retentionDays * 24L * 60L * 60L * 1000L
@@ -261,9 +274,7 @@ class VaultDb private constructor(context: Context) :
             }
         }
         if (removed > 0) touch()
-        removed
-    } catch (e: Exception) {
-        0
+        return removed
     }
 
     // ------------------------------------------------------------------- read
@@ -333,6 +344,10 @@ class VaultDb private constructor(context: Context) :
         if (filter.packages.isNotEmpty()) {
             where += "package_name IN (${filter.packages.joinToString(",") { "?" }})"
             args += filter.packages.toList()
+        }
+        if (filter.excludedPackages.isNotEmpty()) {
+            where += "package_name NOT IN (${filter.excludedPackages.joinToString(",") { "?" }})"
+            args += filter.excludedPackages.toList()
         }
         filter.from?.let { where += "posted_at >= ?"; args += it.toString() }
         filter.to?.let { where += "posted_at <= ?"; args += it.toString() }
