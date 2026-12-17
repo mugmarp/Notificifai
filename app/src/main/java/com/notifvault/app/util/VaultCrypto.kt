@@ -40,6 +40,20 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
         if (plaintext == null) return null
         if (plaintext.isEmpty()) return ""
         if (plaintext.startsWith(PREFIX)) return plaintext
+        return try {
+            encryptOnce(plaintext)
+        } catch (e: GeneralSecurityException) {
+            cachedKey = null
+            try {
+                encryptOnce(plaintext)
+            } catch (retryError: GeneralSecurityException) {
+                android.util.Log.e(TAG, "Failed to encrypt notification field", retryError)
+                throw retryError
+            }
+        }
+    }
+
+    private fun encryptOnce(plaintext: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val iv = cipher.iv
@@ -71,6 +85,7 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
     fun isEncrypted(value: String?): Boolean = value?.startsWith(PREFIX) == true
 
     companion object {
+        private const val TAG = "VaultCrypto"
         private const val PREFIX = "enc:v1:"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_BYTES = 12

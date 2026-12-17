@@ -8,7 +8,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.notifvault.app"
+        applicationId = "com.noticifia.app"
         minSdk = 26
         targetSdk = 37
         versionCode = 1

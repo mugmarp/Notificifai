@@ -29,10 +29,12 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           accept-android-sdk-licenses: true
-          packages: |
-            platform-tools
-            platforms;android-37
-            build-tools;37.0.0
+          packages: platform-tools
+
+      - name: Install Android 37 SDK & Build Tools
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Ensure debug keystore exists
         run: |
@@ -80,10 +82,12 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           accept-android-sdk-licenses: true
-          packages: |
-            platform-tools
-            platforms;android-37
-            build-tools;37.0.0
+          packages: platform-tools
+
+      - name: Install Android 37 SDK & Build Tools
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -119,10 +123,12 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           accept-android-sdk-licenses: true
-          packages: |
-            platform-tools
-            platforms;android-37
-            build-tools;37.0.0
+          packages: platform-tools
+
+      - name: Install Android 37 SDK & Build Tools
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Make gradlew executable
         run: chmod +x gradlew

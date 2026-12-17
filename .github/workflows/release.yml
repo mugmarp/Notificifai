@@ -3,12 +3,93 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      confirm_release:
+        description: 'Tag commit & publish confirmed GitHub Release (false = build release artifacts only)'
+        required: true
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Tag name when confirming a release (e.g. v1.0.0)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  release-apk:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools
+
+      - name: Install Android 37 SDK & Build Tools
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build Release APK
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Sign Release APK (if keystore provided)
+        id: sign_apk
+        if: env.HAS_KEYSTORE == 'true'
+        uses: r0adkll/sign-android-release@v1
+        with:
+          releaseDirectory: app/build/outputs/apk/release
+          signingKeyBase64: ${{ secrets.KEYSTORE_BASE64 }}
+          alias: ${{ secrets.KEY_ALIAS }}
+          keyStorePassword: ${{ secrets.KEYSTORE_PASSWORD }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Stage Release APK output
+        run: |
+          mkdir -p out/apk
+          if [ -n "${{ steps.sign_apk.outputs.signedReleaseFile }}" ] && [ -f "${{ steps.sign_apk.outputs.signedReleaseFile }}" ]; then
+            cp "${{ steps.sign_apk.outputs.signedReleaseFile }}" out/apk/noticifai-release-signed.apk
+          else
+            cp app/build/outputs/apk/release/*.apk out/apk/noticifai-release-unsigned.apk
+          fi
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: app-release-apk
+          path: out/apk/*.apk
+          retention-days: 30
+
+      - name: Upload R8 Mapping (APK)
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+  release-aab:
     name: Build Release AAB
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -29,10 +110,12 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           accept-android-sdk-licenses: true
-          packages: |
-            platform-tools
-            platforms;android-37
-            build-tools;37.0.0
+          packages: platform-tools
+
+      - name: Install Android 37 SDK & Build Tools
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -40,8 +123,8 @@ jobs:
       - name: Build Release AAB
         run: ./gradlew bundleRelease --no-daemon
 
-      - name: Sign AAB (if keystore provided)
-        id: sign_app
+      - name: Sign Release AAB (if keystore provided)
+        id: sign_aab
         if: env.HAS_KEYSTORE == 'true'
         uses: r0adkll/sign-android-release@v1
         with:
@@ -51,16 +134,73 @@ jobs:
           keyStorePassword: ${{ secrets.KEYSTORE_PASSWORD }}
           keyPassword: ${{ secrets.KEY_PASSWORD }}
 
+      - name: Stage Release AAB output
+        run: |
+          mkdir -p out/aab
+          if [ -n "${{ steps.sign_aab.outputs.signedReleaseFile }}" ] && [ -f "${{ steps.sign_aab.outputs.signedReleaseFile }}" ]; then
+            cp "${{ steps.sign_aab.outputs.signedReleaseFile }}" out/aab/noticifai-release-signed.aab
+          else
+            cp app/build/outputs/bundle/release/*.aab out/aab/noticifai-release-unsigned.aab
+          fi
+
       - name: Upload Release AAB
         uses: actions/upload-artifact@v6
         with:
           name: app-release-aab
-          path: app/build/outputs/bundle/release/*.aab
+          path: out/aab/*.aab
           retention-days: 30
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        if: env.HAS_KEYSTORE == 'true'
+  publish:
+    name: Publish Confirmed Release
+    needs: [release-apk, release-aab]
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.confirm_release == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
+    steps:
+      - name: Validate confirmed release configuration
+        run: |
+          if [ "${{ env.HAS_KEYSTORE }}" != "true" ]; then
+            echo "Error: Signing secrets (KEYSTORE_BASE64, KEY_ALIAS, KEYSTORE_PASSWORD, KEY_PASSWORD) are required to publish a confirmed release."
+            exit 1
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.release_tag }}"
+            if [[ ! "$TAG" =~ ^v[0-9] ]]; then
+              echo "Error: release_tag must start with 'v' followed by a version number (e.g. v1.0.0)."
+              exit 1
+            fi
+            echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_TAG=${{ github.ref_name }}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Download Release APK
+        uses: actions/download-artifact@v8
         with:
-          files: ${{ steps.sign_app.outputs.signedReleaseFile }}
+          name: app-release-apk
+          path: dist/apk
+
+      - name: Download Release AAB
+        uses: actions/download-artifact@v8
+        with:
+          name: app-release-aab
+          path: dist/aab
+
+      - name: Download R8 Mapping
+        uses: actions/download-artifact@v8
+        with:
+          name: release-mapping
+          path: dist/mapping
+
+      - name: Create Tagged GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
+          files: |
+            dist/apk/*.apk
+            dist/aab/*.aab
+            dist/mapping/mapping.txt

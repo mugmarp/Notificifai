@@ -30,7 +30,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +48,7 @@ import com.notifvault.app.ui.components.Pill
 import com.notifvault.app.ui.components.SectionCard
 import com.notifvault.app.ui.components.SettingRow
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -355,6 +358,8 @@ fun SettingsScreen(
                 PinAuthAction.REMOVE_PIN -> "Remove PIN?"
             },
             verify = viewModel::verifyPin,
+            remainingLockoutSeconds = viewModel::remainingLockoutSeconds,
+            onFailedAttempt = viewModel::recordFailedPinAttempt,
             onDismiss = { pendingPinAction = null },
             onVerified = {
                 pendingPinAction = null
@@ -505,6 +510,8 @@ private enum class PinAuthAction {
 private fun VerifyCurrentPinDialog(
     title: String,
     verify: suspend (String) -> Boolean,
+    remainingLockoutSeconds: () -> Int,
+    onFailedAttempt: () -> Int,
     onDismiss: () -> Unit,
     onVerified: () -> Unit,
 ) {
@@ -512,6 +519,14 @@ private fun VerifyCurrentPinDialog(
     var input by remember { mutableStateOf("") }
     var wrongPin by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
+    var cooldownSeconds by remember { mutableIntStateOf(remainingLockoutSeconds()) }
+
+    LaunchedEffect(cooldownSeconds) {
+        if (cooldownSeconds > 0) {
+            delay(1_000L)
+            cooldownSeconds -= 1
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -525,14 +540,23 @@ private fun VerifyCurrentPinDialog(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { value ->
-                        input = value.filter(Char::isDigit).take(8)
-                        wrongPin = false
+                        if (cooldownSeconds == 0) {
+                            input = value.filter(Char::isDigit).take(8)
+                            wrongPin = false
+                        }
                     },
+                    enabled = cooldownSeconds == 0 && !checking,
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 )
-                if (wrongPin) {
+                if (cooldownSeconds > 0) {
+                    Text(
+                        text = "Too many attempts. Try again in ${cooldownSeconds}s.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else if (wrongPin) {
                     Text(
                         text = "Incorrect PIN.",
                         style = MaterialTheme.typography.bodySmall,
@@ -544,19 +568,23 @@ private fun VerifyCurrentPinDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (checking || input.isEmpty()) return@TextButton
+                    if (checking || cooldownSeconds > 0 || input.isEmpty()) return@TextButton
                     checking = true
                     val candidate = input
                     scope.launch {
                         val ok = verify(candidate)
                         checking = false
-                        if (ok) onVerified() else {
+                        if (ok) {
+                            cooldownSeconds = 0
+                            onVerified()
+                        } else {
+                            cooldownSeconds = onFailedAttempt()
                             wrongPin = true
                             input = ""
                         }
                     }
                 },
-                enabled = input.length >= 4 && !checking,
+                enabled = input.length >= 4 && !checking && cooldownSeconds == 0,
             ) { Text("Confirm") }
         },
         dismissButton = {

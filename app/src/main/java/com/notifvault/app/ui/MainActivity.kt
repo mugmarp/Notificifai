@@ -366,7 +366,11 @@ private fun WelcomeDialog(
     onGrantAccess: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onContinue,
+        onDismissRequest = {},
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
         icon = { Icon(Icons.Filled.Shield, contentDescription = null) },
         title = { Text("How Noticifai handles your data") },
         text = {

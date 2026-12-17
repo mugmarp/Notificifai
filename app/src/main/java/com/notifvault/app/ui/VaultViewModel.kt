@@ -17,13 +17,13 @@ import com.notifvault.app.util.NotificationClassifier
 import com.notifvault.app.util.PinHasher
 import com.notifvault.app.util.SignalKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -99,17 +99,22 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         reloadLock.withLock { reloadLoadedSpan() }
     }
 
+    private val _matchCount = MutableStateFlow(0)
+    /** Total matching the current filter, ignoring what has been paged in. */
+    val matchCount: StateFlow<Int> = _matchCount.asStateFlow()
+
     /**
-     * Reads the whole loaded span, plus one probe row.
-     *
-     * The probe row answers "is there more?" without a second COUNT query, and
-     * is then dropped from the published list.
+     * Reads the whole loaded span plus one probe row and computes the total
+     * match count in a single pass so encrypted searches only decrypt once.
      */
     private suspend fun reloadLoadedSpan() {
         val f = _filter.value
-        val page = withContext(Dispatchers.IO) { db.query(f, limit = loadedSpan + 1) }
+        val (page, total) = withContext(Dispatchers.IO) {
+            db.queryAndCount(f, limit = loadedSpan + 1)
+        }
         _hasMore.value = page.size > loadedSpan
         _records.value = page.take(loadedSpan)
+        _matchCount.value = total
     }
 
     /** Called by the list as the user approaches the end. Safe to call often. */
@@ -125,12 +130,6 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-
-    /** Total matching the current filter, ignoring what has been paged in. */
-    val matchCount: StateFlow<Int> =
-        combine(_filter, db.revision) { f, _ -> f }
-            .map { f -> withContext(Dispatchers.IO) { db.countMatching(f) } }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     /** Apps that have at least one notification in the vault, for the filter sheet. */
     val packagesInVault: StateFlow<List<Pair<String, String>>> =
@@ -191,9 +190,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _analytics = MutableStateFlow(AnalyticsState())
     val analytics: StateFlow<AnalyticsState> = _analytics.asStateFlow()
+    private var analyticsJob: Job? = null
 
     fun refreshAnalytics(days: Int = 30) {
-        viewModelScope.launch {
+        analyticsJob?.cancel()
+        analyticsJob = viewModelScope.launch {
             val now = System.currentTimeMillis()
             val since = now - days * 24L * 60L * 60L * 1000L
             val excluded = settings.hiddenPackages
@@ -230,7 +231,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     activeAppCount = db.distinctAppCount(since, excluded),
                     hourly = db.hourlyHistogram(since, excluded),
                     daily = filledDaily,
-                    totalInWindow = db.countBetween(since, now, excluded),
+                    totalInWindow = windowRecords.size,
                     signalCounts = signalMap,
                     quietCount = quiet,
                 )

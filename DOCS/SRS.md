@@ -1,29 +1,25 @@
 # Software Requirements Specification (SRS)
-## NotificationVault — Android Notification Capture & History App
+## Noticifai — Private Offline Notification Vault & Insights (`com.noticifia.app`)
 
 ---
 
 ## 1. Introduction
 
 ### 1.1 Purpose
-NotificationVault is an Android application that captures, stores, and presents a searchable history of **all notifications** posted on the device. It operates as a `NotificationListenerService` — the system delivers every notification to the service regardless of source app. The app provides per-app tracking rules, keyword filtering, quiet-hours suppression, PIN/biometric app lock, and local-only export.
+**Noticifai** is a privacy-first, completely offline Android application that captures, encrypts, classifies, searches, and analyzes device notifications locally. Operating via `NotificationListenerService` with zero `INTERNET` permission, it offers per-app capture rules, keyword exclusions, quiet hours, 1-tap OTP extraction, AES-256-GCM at-rest encryption, PIN/biometric app lock, on-device insights, and CSV/JSON export via Android's Storage Access Framework (SAF).
 
 ### 1.2 Scope
-- **In scope**: Capture all notifications (API 26+), persist to local SQLite, Compose UI with 5 tabs, app-lock, export via Storage Access Framework.
-- **Out of scope**: Cloud sync, reply-from-history, media gallery, database encryption at rest, FTS search, Tasker hooks, scheduled digests.
+- **In scope**: Local notification capture (API 26+), AES-256-GCM database encryption, deterministic offline classification & OTP extraction, 4-tab Jetpack Compose UI (`History`, `Apps`, `Insights`, `Settings`), mandatory first-run privacy disclosure, PIN/biometric lock gate with brute-force lockout, SAF export (CSV/JSON).
+- **Out of scope**: Network calls, cloud sync, analytics SDKs, inline `RemoteInput` reply execution, media binary gallery storage.
 
 ### 1.3 Definitions
 | Term | Meaning |
-|------|---------|
-| `TrackMode` | Per-app rule: `ALWAYS` \| `UNREAD_ONLY` \| `NEVER` |
-| `NotificationRecord` | Flattened notification row stored in SQLite |
-| `Revision` | Monotonic counter bumped on each capture; drives UI refresh |
-| `CaptureBus` | In-process event bus (StateFlow) for revision propagation |
-
-### 1.4 References
-- Android `NotificationListenerService` API (minSdk 26)
-- Compose BOM 2026.09.00, Material3
-- Gradle 9.6.0, AGP 9.4.0, Kotlin 2.4.20, JDK 17
+|---|---|
+| `TrackMode` | Per-app rule: `ALWAYS` \| `UNREAD_ONLY` \| `NEVER` (default: `ALWAYS`) |
+| `SignalKind` | Offline classification: `SECURITY` \| `MESSAGE` \| `PROMO` \| `GENERAL` |
+| `NotificationRecord` | Flattened notification entity stored in `VaultDb` |
+| `VaultCrypto` | AES-256-GCM field encryptor backed by `AndroidKeyStore` |
+| `CaptureBus` | In-process `StateFlow` bus tracking listener connectivity and session capture count |
 
 ---
 
@@ -31,239 +27,58 @@ NotificationVault is an Android application that captures, stores, and presents 
 
 ### 2.1 Capture Pipeline
 | ID | Requirement | Priority |
-|----|-------------|----------|
-| FR-CAP-01 | Service receives `onNotificationPosted(sbn)` for all notifications except own package | P0 |
-| FR-CAP-02 | `extract(sbn)` flattens to `NotificationRecord` (title, text, bigText, subText, summaryText, sender, conversation, package, channel, postedAt, group, isGroupSummary, remoteInputCount, actionCount, hasImage, largeIconUri) | P0 |
-| FR-CAP-03 | `extractMessaging()` parses `MessagingStyle` for sender/conversation metadata | P0 |
-| FR-CAP-04 | Per-app `TrackMode` applied: ALWAYS=store all, UNREAD_ONLY=store only if unread, NEVER=skip | P0 |
-| FR-CAP-05 | Keyword filter (case-insensitive substring match on text fields) | P1 |
-| FR-CAP-06 | Quiet-hours filter (suppress capture during configured window) | P1 |
-| FR-CAP-07 | Own-package exclusion to prevent capture loops | P0 |
-| FR-CAP-08 | `onNotificationRemoved(sbn, reason)` updates read-state per reason table (see HANDOFF.md F1) | P0 |
+|---|---|---|
+| FR-CAP-01 | Capture posted notifications across all apps except `com.noticifia.app` | P0 |
+| FR-CAP-02 | Skip `FLAG_GROUP_SUMMARY` alerts and ongoing in-flight progress updates (`EXTRA_PROGRESS_MAX > 0`) | P0 |
+| FR-CAP-03 | Extract `BIG_TEXT`, `TEXT`, `TEXT_LINES`, `TITLE`/`TITLE_BIG`, and fallback `MessagingStyle` sender/conversation/lines (`SDK_INT >= R` guarded) | P0 |
+| FR-CAP-04 | Apply `TrackMode` (`ALWAYS`, `UNREAD_ONLY`, `NEVER`), `ignoreKeywords`, and quiet-hours tagging | P0 |
+| FR-CAP-05 | Suppress identical content re-posts via bounded `seenContent` cache while preserving real edits | P1 |
+| FR-CAP-06 | Update `is_read = 1` on `REASON_CLICK`, `REASON_APP_CANCEL`, `REASON_APP_CANCEL_ALL`; keep swipes/timeouts unread | P0 |
 
-### 2.2 Storage
+### 2.2 Storage & Encryption
 | ID | Requirement | Priority |
-|----|-------------|----------|
-| FR-STO-01 | SQLite table `notifications` with columns matching `NotificationRecord` + `read`, `starred`, `deleted` flags | P0 |
-| FR-STO-02 | `VaultDb.insert(record)` on background single-thread executor | P0 |
-| FR-STO-03 | `query(filter, limit, offset)` returns page of records ordered by `posted_at DESC` | P0 |
-| FR-STO-04 | `countMatching(filter)` returns `SELECT COUNT(*)` without materialising rows | P0 |
-| FR-STO-05 | Retention sweep: keep max N rows (default 5000), delete oldest by `posted_at` with tie-handling | P1 |
-| FR-STO-06 | `setStarred(id, value)`, `setRead(id, value)` — column names are private constants (no injection) | P1 |
+|---|---|---|
+| FR-STO-01 | Store records in SQLite table `notifications` (`sbn_key` unique upsert) | P0 |
+| FR-STO-02 | Encrypt `title`, `body`, `sub_text`, `sender`, and `conversation` with AES-256-GCM (`enc:v1:`) before DB write | P0 |
+| FR-STO-03 | Transparently migrate any legacy unencrypted rows on startup (`migratePlaintextToEncrypted`) | P1 |
+| FR-STO-04 | Execute `queryAndCount()` so filtered/search reads decrypt matching rows in a single pass | P0 |
+| FR-STO-05 | Support `markAllRead()`, `setStarred()`, `setRead()`, `delete()`, `deleteAll()`, and retention `sweep()` | P0 |
 
-### 2.3 State & UI
+### 2.3 Intelligence, State & UI
 | ID | Requirement | Priority |
-|----|-------------|----------|
-| FR-UI-01 | `VaultViewModel` collects `VaultDb.revision: StateFlow<Long>` and re-queries | P0 |
-| FR-UI-02 | Pagination: `loadedSpan` extends via `loadMore()` when last visible item within 5 of end | P0 |
-| FR-UI-03 | New capture re-reads **currently loaded span** (preserves scroll position) | P0 |
-| FR-UI-04 | Filter change resets to page 1 | P0 |
-| FR-UI-05 | Reloads serialised behind `Mutex` (revision + filter collectors can overlap) | P0 |
-| FR-UI-06 | 5 tabs: History, Analytics, App Rules, Settings, Lock | P0 |
-| FR-UI-07 | App lock: PIN (PBKDF2-HMAC-SHA256, 100k iterations) + BiometricPrompt | P1 |
-| FR-UI-08 | Export via `CreateDocument` (SAF) — CSV or JSON | P1 |
+|---|---|---|
+| FR-UI-01 | Show a non-dismissible `WelcomeDialog` privacy disclosure on first launch (`hasSeenWelcome`) | P0 |
+| FR-UI-02 | Provide 4 bottom-navigation tabs (`History`, `Apps`, `Insights`, `Settings`) plus full-screen `LockScreen` gate | P0 |
+| FR-UI-03 | Provide 200 ms debounced search, `OTP / Security` & `Messages` signal chips, date/app/unread/starred/quiet filters, and day section headers | P0 |
+| FR-UI-04 | Provide 1-tap `Copy <otp>` chips on notification rows and *Signal vs noise* stats in Insights | P1 |
+| FR-UI-05 | Enforce 4–8 digit PIN (PBKDF2 120k iter) + biometric unlock with 5-attempt 30 s lockout on both `LockScreen` and `VerifyCurrentPinDialog` | P0 |
+| FR-UI-06 | Export filtered records to CSV or JSON using SAF `ActivityResultContracts.CreateDocument` | P1 |
 
 ### 2.4 Permissions & Manifest
 | ID | Requirement | Priority |
-|----|-------------|----------|
-| FR-PER-01 | `BIND_NOTIFICATION_LISTENER_SERVICE` on service | P0 |
-| FR-PER-02 | `POST_NOTIFICATIONS` (API 33+) for own status notification | P0 |
-| FR-PER-03 | `<queries>` for launchable apps (resolve label/icon) | P0 |
-| FR-PER-04 | **No `INTERNET` permission** — app physically cannot upload | P0 |
+|---|---|---|
+| FR-PER-01 | Declare `BIND_NOTIFICATION_LISTENER_SERVICE` on `NotificationCaptureService` | P0 |
+| FR-PER-02 | Declare `<queries>` for `MAIN` + `LAUNCHER` apps only (Play-compliant app icons/labels) | P0 |
+| FR-PER-03 | Declare **no `INTERNET` permission** and **no storage permissions** | P0 |
+| FR-PER-04 | Set `android:allowBackup="false"` and `android:fullBackupContent="false"` | P0 |
 
 ---
 
 ## 3. Non-Functional Requirements
 
 | ID | Requirement | Target |
-|----|-------------|--------|
-| NFR-PER-01 | Capture-to-DB latency | < 100 ms p95 |
-| NFR-PER-02 | History screen initial render (50 items) | < 300 ms |
-| NFR-PER-03 | Search keystroke-to-results (10k rows) | < 200 ms |
-| NFR-STO-01 | DB size at 5000 rows | < 20 MB |
-| NFR-SEC-01 | PIN hash: PBKDF2-HMAC-SHA256, 100k iter, 16-byte salt | — |
-| NFR-SEC-02 | Biometric: `BiometricPrompt` with `DEVICE_CREDENTIAL` fallback | — |
-| NFR-SEC-03 | No network access (enforced by manifest) | — |
-| NFR-REL-01 | Retention sweep runs on listener connect + hourly | — |
-| NFR-CMP-01 | compileSdk 37, minSdk 26, targetSdk 37 | — |
+|---|---|---|
+| NFR-SEC-01 | DB sensitive columns encrypted via AES-256-GCM + `AndroidKeyStore` (`noticifai_vault_aes256_v1`) | Required |
+| NFR-SEC-02 | PIN KDF: PBKDF2-HMAC-SHA256, `120,000` iterations, 16-byte salt, constant-time compare | Required |
+| NFR-SEC-03 | Zero network capability enforced by manifest absence of `INTERNET` | Required |
+| NFR-REL-01 | Retention sweep executes on startup and at most hourly on capture | Required |
+| NFR-CMP-01 | `compileSdk = 37`, `minSdk = 26`, `targetSdk = 37`, R8 enabled on `release` | Required |
 
 ---
 
-## 4. Data Model
-
-### 4.1 NotificationRecord (Kotlin data class)
-```kotlin
-data class NotificationRecord(
-    val id: Long = 0,                    // PK, auto
-    val postedAt: Long,                  // epoch ms
-    val packageName: String,
-    val channelId: String?,
-    val title: String?,
-    val text: String?,
-    val bigText: String?,
-    val subText: String?,
-    val summaryText: String?,
-    val sender: String?,                 // from MessagingStyle
-    val conversation: String?,           // from MessagingStyle
-    val groupKey: String?,
-    val isGroupSummary: Boolean,
-    val remoteInputCount: Int,
-    val actionCount: Int,
-    val hasImage: Boolean,
-    val largeIconUri: String?,
-    var isRead: Boolean = false,
-    var isStarred: Boolean = false,
-    var isDeleted: Boolean = false
-)
-```
-
-### 4.2 SettingsStore Keys
-| Key | Type | Default |
-|-----|------|---------|
-| `track_mode_<package>` | String (TrackMode) | `NEVER` |
-| `keyword_filter` | String | `""` |
-| `quiet_hours_start` | Int (minute-of-day) | -1 (disabled) |
-| `quiet_hours_end` | Int (minute-of-day) | -1 (disabled) |
-| `max_stored` | Int | 5000 |
-| `pin_hash` | String (base64) | null |
-| `pin_salt` | String (base64) | null |
-| `biometric_enabled` | Boolean | false |
-
-### 4.3 AppCatalog Entry
-```kotlin
-data class AppEntry(
-    val packageName: String,
-    val label: String,
-    val icon: Icon?,      // resolved at UI time
-    var trackMode: TrackMode
-)
-```
-
----
-
-## 5. Interface Specification
-
-### 5.1 NotificationCaptureService (System Callback)
-```kotlin
-class NotificationCaptureService : NotificationListenerService() {
-    override fun onNotificationPosted(sbn: StatusBarNotification)
-    override fun onNotificationRemoved(sbn: StatusBarNotification, reason: Int)
-    override fun onListenerConnected()
-    override fun onListenerDisconnected()
-}
-```
-
-### 5.2 VaultDb (Storage API)
-```kotlin
-interface VaultDb {
-    val revision: StateFlow<Long>
-    suspend fun insert(record: NotificationRecord): Long
-    suspend fun query(filter: Filter, limit: Int, offset: Int): List<NotificationRecord>
-    suspend fun countMatching(filter: Filter): Int
-    suspend fun setStarred(id: Long, value: Boolean)
-    suspend fun setRead(id: Long, value: Boolean)
-    suspend fun setDeleted(id: Long, value: Boolean)
-    suspend fun sweepRetention(maxStored: Int)
-    suspend fun exportAll(): List<NotificationRecord>
-}
-```
-
-### 5.3 VaultViewModel (UI State)
-```kotlin
-class VaultViewModel @Inject constructor(
-    private val db: VaultDb,
-    private val settings: SettingsStore,
-    private val catalog: AppCatalog
-) : ViewModel() {
-    val filter: MutableStateFlow<Filter>
-    val loadedSpan: StateFlow<Int>           // pages loaded (page = 50 items)
-    val items: StateFlow<List<NotificationRecord>>
-    val totalCount: StateFlow<Int>
-    val isLoading: StateFlow<Boolean>
-    fun loadMore()
-    fun refresh()
-    fun setFilter(newFilter: Filter)
-    fun toggleStarred(record: NotificationRecord)
-    fun toggleRead(record: NotificationRecord)
-    fun delete(record: NotificationRecord)
-}
-```
-
-### 5.4 SettingsStore (Key-Value)
-```kotlin
-interface SettingsStore {
-    fun ruleFor(packageName: String): TrackMode
-    fun setRule(packageName: String, mode: TrackMode)
-    fun getKeywordFilter(): String
-    fun setKeywordFilter(text: String)
-    fun getQuietHours(): Pair<Int, Int>?    // null = disabled
-    fun setQuietHours(startMin: Int, endMin: Int)
-    fun getMaxStored(): Int
-    fun setMaxStored(n: Int)
-    fun hasPin(): Boolean
-    fun verifyPin(input: String): Boolean
-    fun setPin(newPin: String)
-    fun clearPin()
-    fun isBiometricEnabled(): Boolean
-    fun setBiometricEnabled(enabled: Boolean)
-}
-```
-
----
-
-## 6. Constraints & Assumptions
-
-| Constraint | Detail |
-|------------|--------|
-| Min SDK | 26 (Android 8.0) — `NotificationListenerService` removal reasons available |
-| Compile SDK | 37 (Android 15) — platform `android-37.0` |
-| No Room/KSP | Hand-written `SQLiteOpenHelper`; avoids annotation processing failures |
-| No SQLCipher | DB is plaintext; PIN/biometric gates UI only |
-| No WorkManager | Retention sweep is timer-based on listener connect |
-| No INTERNET | Manifest omits it; privacy guarantee |
-| Single-process | All components in `com.notifvault.app` process |
-
----
-
-## 7. Acceptance Criteria (Launch Checklist)
-
-| # | Criterion | Verification |
-|---|-----------|--------------|
-| 1 | `./gradlew assembleDebug` succeeds (compile, dex, package) | CI green |
-| 2 | App installs on API 26+ device/emulator | `adb install` |
-| 3 | Notification Access grant screen reachable from History banner | Manual |
-| 4 | After grant, a test notification appears in History tab | Manual |
-| 5 | Per-app TrackMode toggles work (ALWAYS/UNREAD_ONLY/NEVER) | Manual |
-| 6 | Keyword filter narrows results in real time | Manual |
-| 7 | Quiet-hours suppresses capture during window | Manual |
-| 8 | PIN lock enables, blocks UI, unlocks with correct PIN | Manual |
-| 9 | Biometric unlock works (if hardware present) | Manual |
-| 10 | Export creates valid CSV/JSON via SAF picker | Manual |
-| 11 | Pagination loads more items on scroll near end | Manual |
-| 12 | Retention sweep respects `max_stored` limit | Unit test |
-| 13 | No crashes on cold start, rotation, process death | Monkey test |
-
----
-
-## 8. Risks & Mitigations
-
-| Risk | Likelihood | Impact | Mitigation |
-|------|------------|--------|------------|
-| OEM notification redaction (Android 15+) | High | Medium | Document; cannot fix |
-| Secure apps expose no content | Medium | Low | Expected behavior |
-| Compose screen crashes on first render | High | High | Test on multiple screen sizes |
-| DB schema migration needed later | Medium | Medium | `onUpgrade` stubbed; plan v2 |
-| Build OOM on low-RAM machines | High | High | CI on GitHub Actions (7 GB RAM) |
-
----
-
-## 9. Future Enhancements (Not in v1)
-
-- Database encryption at rest (SQLCipher)
-- Reply from history via `RemoteInput`
-- Media gallery (image/video attachments)
-- Cloud/WebDAV sync
-- Scheduled digest notifications
-- Auto-categorization (ML on-device)
-- Tasker/automation intents
-- Full-text search (FTS5)
+## 4. Acceptance Criteria
+1. `./gradlew assembleDebug assembleRelease testDebugUnitTest lintDebug` succeeds cleanly.
+2. First run shows the Noticifai data-handling disclosure dialog (`WelcomeDialog`) and Notification Access banner until granted.
+3. Incoming notifications appear in History, store `enc:v1:` ciphertext in raw SQLite, extract OTPs where applicable, and obey per-app `TrackMode` / keyword / quiet-hours rules.
+4. App Lock blocks access on cold start / backgrounding (>2 min external-flow grace) and enforces 30 s lockout after 5 wrong PIN attempts in both LockScreen and Settings PIN confirmation.
+5. Filtered CSV/JSON export produces valid decrypted files via SAF.

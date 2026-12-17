@@ -72,17 +72,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.ExperimentalComposeUiApi
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import com.notifvault.app.data.HistoryFilter
 import com.notifvault.app.data.NotificationRecord
 import com.notifvault.app.ui.VaultViewModel
@@ -126,8 +128,16 @@ fun HistoryScreen(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
-    // Typing in the search field drives the same filter the chips use.
-    LaunchedEffect(searchText) { viewModel.setSearchText(searchText) }
+    // Typing in the search field drives the same filter the chips use, debounced
+    // to avoid decrypting rows on every keystroke.
+    LaunchedEffect(searchText) {
+        if (searchText.isEmpty()) {
+            viewModel.setSearchText("")
+        } else {
+            delay(200L)
+            viewModel.setSearchText(searchText)
+        }
+    }
 
     // Start the next page while there is still runway, so the list never
     // visibly stops to wait. loadMore() is a no-op while a page is in flight or
@@ -722,11 +732,10 @@ private fun NotificationRow(
                     NotificationClassifier.extractOtp(record)
                 }
                 if (otp != null) {
-                    val clipboard = LocalClipboardManager.current
                     val ctx = LocalContext.current
                     AssistChip(
                         onClick = {
-                            clipboard.setText(AnnotatedString(otp))
+                            copyToClipboard(ctx, "OTP", otp)
                             android.widget.Toast.makeText(ctx, "Copied $otp", android.widget.Toast.LENGTH_SHORT)
                                 .show()
                         },
@@ -758,6 +767,11 @@ private fun NotificationRow(
     }
 }
 
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun DetailSheet(
@@ -768,7 +782,6 @@ private fun DetailSheet(
     onOpenApp: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -850,7 +863,7 @@ private fun DetailSheet(
                         .filter { it.isNotBlank() }
                         .joinToString("\n")
                         .ifBlank { record.appLabel }
-                    clipboard.setText(AnnotatedString(copyText))
+                    copyToClipboard(context, record.appLabel, copyText)
                     android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT)
                         .show()
                 }) {

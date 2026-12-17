@@ -104,7 +104,11 @@ class VaultDb private constructor(
 
     fun saveAsync(record: NotificationRecord) {
         writeExecutor.execute {
-            try { saveSyncInternal(record, preserveReadState = true) } catch (e: Exception) { /* ignore */ }
+            try {
+                saveSyncInternal(record, preserveReadState = true)
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "saveAsync failed", e)
+            }
         }
     }
 
@@ -284,7 +288,9 @@ class VaultDb private constructor(
                     db.endTransaction()
                 }
                 if (changed > 0) touch()
-            } catch (e: Exception) { /* ignore */ }
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "migratePlaintextToEncrypted failed", e)
+            }
         }
     }
 
@@ -405,6 +411,42 @@ class VaultDb private constructor(
                 }
             }
             out
+        }
+    }
+
+    /**
+     * Runs [query] and computes the total match count in a single decrypted pass
+     * whenever text or signal filtering requires row decryption.
+     */
+    fun queryAndCount(
+        filter: HistoryFilter,
+        limit: Int = PAGE_SIZE,
+        offset: Int = 0,
+    ): Pair<List<NotificationRecord>, Int> {
+        val (where, whereArgs) = buildNonTextWhere(filter)
+        val needsDecryptFilter = filter.text.trim().isNotEmpty() || filter.signalKind != null
+        if (!needsDecryptFilter) {
+            return query(filter, limit, offset) to countMatching(filter)
+        }
+
+        val sql = buildString {
+            append("SELECT * FROM $TABLE")
+            if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
+            append(" ORDER BY posted_at DESC")
+        }
+        return readableDatabase.rawQuery(sql, whereArgs.toTypedArray()).use { c ->
+            val out = mutableListOf<NotificationRecord>()
+            var matched = 0
+            while (c.moveToNext()) {
+                val rec = c.toRecord()
+                if (matchesContentFilter(rec, filter)) {
+                    if (matched >= offset && out.size < limit) {
+                        out += rec
+                    }
+                    matched++
+                }
+            }
+            out to matched
         }
     }
 
@@ -607,6 +649,7 @@ class VaultDb private constructor(
     }
 
     companion object {
+        private const val TAG = "VaultDb"
         private const val DB_NAME = "notification_vault.db"
         private const val DB_VERSION = 1
         private const val TABLE = "notifications"

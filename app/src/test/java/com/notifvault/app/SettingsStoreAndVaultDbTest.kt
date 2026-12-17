@@ -136,15 +136,18 @@ class SettingsStoreAndVaultDbTest {
         assertEquals(1, db.countMatching(HistoryFilter(text = "match_check")))
         assertEquals(0, db.countMatching(HistoryFilter(text = "matchXcheck")))
 
-        val securityOnly = db.query(
+        val (secPage, secTotal) = db.queryAndCount(
             HistoryFilter(excludedPackages = setOf("com.hidden"), signalKind = SignalKind.SECURITY),
+            limit = 1,
         )
-        assertEquals(listOf("k-1"), securityOnly.map { it.key })
+        assertEquals(listOf("k-1"), secPage.map { it.key })
+        assertEquals(1, secTotal)
 
-        val messagesOnly = db.query(
+        val (msgPage, msgTotal) = db.queryAndCount(
             HistoryFilter(excludedPackages = setOf("com.hidden"), signalKind = SignalKind.MESSAGE),
         )
-        assertEquals(listOf("k-3"), messagesOnly.map { it.key })
+        assertEquals(listOf("k-3"), msgPage.map { it.key })
+        assertEquals(1, msgTotal)
     }
 
     @Test
