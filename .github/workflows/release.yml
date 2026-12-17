@@ -12,6 +12,8 @@ jobs:
     name: Build Release AAB
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -26,11 +28,11 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          api-level: 35
-          build-tools-version: 35.0.0
-
-      - name: Accept Licenses
-        run: yes | sdkmanager --licenses
+          accept-android-sdk-licenses: true
+          packages: |
+            platform-tools
+            platforms;android-37
+            build-tools;37.0.0
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -39,7 +41,8 @@ jobs:
         run: ./gradlew bundleRelease --no-daemon
 
       - name: Sign AAB (if keystore provided)
-        if: env.KEYSTORE_BASE64 != ''
+        id: sign_app
+        if: env.HAS_KEYSTORE == 'true'
         uses: r0adkll/sign-android-release@v1
         with:
           releaseDirectory: app/build/outputs/bundle/release
@@ -49,15 +52,15 @@ jobs:
           keyPassword: ${{ secrets.KEY_PASSWORD }}
 
       - name: Upload Release AAB
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: app-release-aab
           path: app/build/outputs/bundle/release/*.aab
           retention-days: 30
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
-        if: env.KEYSTORE_BASE64 != ''
+        uses: softprops/action-gh-release@v3
+        if: env.HAS_KEYSTORE == 'true'
         with:
-          files: app/build/outputs/bundle/release/*.aab
+          files: ${{ steps.sign_app.outputs.signedReleaseFile }}
           generate_release_notes: true

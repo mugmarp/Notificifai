@@ -1,0 +1,131 @@
+package com.notifvault.app
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.notifvault.app.data.HistoryFilter
+import com.notifvault.app.data.NotificationRecord
+import com.notifvault.app.data.SettingsStore
+import com.notifvault.app.data.TrackMode
+import com.notifvault.app.data.VaultDb
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.Calendar
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class SettingsStoreAndVaultDbTest {
+
+    private lateinit var context: Context
+    private lateinit var settings: SettingsStore
+    private lateinit var db: VaultDb
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        settings = SettingsStore.get(context)
+        settings.ignoreKeywords = emptySet()
+        settings.hiddenPackages = emptySet()
+        settings.quietHoursEnabled = false
+        db = VaultDb.get(context)
+        db.deleteAll()
+        // Wait for async deleteAll to settle on writeExecutor
+        db.sweep(retentionDays = 0, maxStored = 0, now = System.currentTimeMillis())
+    }
+
+    private fun record(
+        key: String,
+        pkg: String = "com.example.msg",
+        appLabel: String = "Messenger",
+        title: String = "Title",
+        body: String = "Body",
+        postedAt: Long = System.currentTimeMillis(),
+        isRead: Boolean = false,
+        starred: Boolean = false,
+    ) = NotificationRecord(
+        key = key,
+        packageName = pkg,
+        appLabel = appLabel,
+        title = title,
+        body = body,
+        postedAt = postedAt,
+        isRead = isRead,
+        starred = starred,
+    )
+
+    @Test
+    fun `settings store tracks per-app modes, ignore keywords, and wrapping quiet hours`() {
+        settings.setMode("com.alpha", TrackMode.NEVER)
+        settings.setMode("com.beta", TrackMode.UNREAD_ONLY)
+        assertEquals(TrackMode.NEVER, settings.modeFor("com.alpha"))
+        assertEquals(TrackMode.UNREAD_ONLY, settings.modeFor("com.beta"))
+        assertEquals(TrackMode.ALWAYS, settings.modeFor("com.unknown"))
+
+        settings.ignoreKeywords = setOf("promo", "OTP")
+        assertTrue(settings.isIgnored(record("k1", body = "Your otp is 9999")))
+        assertFalse(settings.isIgnored(record("k2", body = "Dinner at 7?")))
+
+        settings.quietHoursEnabled = true
+        settings.quietStartMinutes = 22 * 60
+        settings.quietEndMinutes = 7 * 60
+        val lateNight = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 30)
+        }.timeInMillis
+        val noon = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+        }.timeInMillis
+        assertTrue(settings.isQuietNow(lateNight))
+        assertFalse(settings.isQuietNow(noon))
+    }
+
+    @Test
+    fun `vault db preserves read and starred state on upsert and escapes like wildcards`() {
+        val initial = record(
+            key = "k-1",
+            title = "100% match_check",
+            body = "Special \\ backslash",
+            isRead = true,
+            starred = true,
+        )
+        db.saveSync(initial, preserveReadState = true)
+        db.saveSync(record(key = "k-2", pkg = "com.hidden", title = "Noise"), preserveReadState = true)
+
+        // Same content re-post preserves starred and read flags
+        db.saveSync(
+            initial.copy(isRead = false, starred = false),
+            preserveReadState = false,
+        )
+        val stored = db.query(HistoryFilter(text = "100%"))
+        assertEquals(1, stored.size)
+        assertTrue(stored.first().isRead)
+        assertTrue(stored.first().starred)
+
+        // Wildcard '%' in search must not match 'Noise'
+        assertEquals(1, db.countMatching(HistoryFilter(text = "%")))
+        assertEquals(1, db.countMatching(HistoryFilter(text = "match_check")))
+        assertEquals(0, db.countMatching(HistoryFilter(text = "matchXcheck")))
+
+        // Excluded packages are filtered in SQL
+        val visible = db.query(HistoryFilter(excludedPackages = setOf("com.hidden")))
+        assertEquals(1, visible.size)
+        assertEquals("com.example.msg", visible.first().packageName)
+    }
+
+    @Test
+    fun `vault db sweep enforces maxStored cap`() {
+        val base = 1_700_000_000_000L
+        repeat(5) { idx ->
+            db.saveSync(record(key = "cap-$idx", postedAt = base + idx * 1000L))
+        }
+        val removed = db.sweep(retentionDays = 0, maxStored = 2, now = base + 10_000L)
+        assertEquals(3, removed)
+        assertEquals(2, db.countAll())
+    }
+}

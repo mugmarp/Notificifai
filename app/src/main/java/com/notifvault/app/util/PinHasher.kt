@@ -32,6 +32,7 @@ object PinHasher {
         if (parts.size != 2) return false
         val salt = try { parts[0].fromBase64() } catch (e: Exception) { return false }
         val expected = try { parts[1].fromBase64() } catch (e: Exception) { return false }
+        if (salt.isEmpty() || expected.isEmpty()) return false
         val actual = derive(pin, salt)
         if (actual.size != expected.size) return false
         var diff = 0
