@@ -64,6 +64,9 @@ fun SettingsScreen(
     var retention by remember(settings.retentionDays) {
         mutableStateOf(settings.retentionDays.toFloat())
     }
+    var maxCap by remember(settings.maxStored) {
+        mutableStateOf(settings.maxStored.coerceIn(0, 10_000).toFloat())
+    }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Settings") }) },
@@ -132,6 +135,32 @@ fun SettingsScreen(
                             "app runs or a notification is captured.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Column {
+                    val snappedCap = ((maxCap / 500f).roundToInt() * 500).coerceIn(0, 10_000)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Max stored", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = if (snappedCap <= 0) "Unlimited" else "$snappedCap",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        )
+                    }
+                    Slider(
+                        value = maxCap,
+                        onValueChange = { maxCap = it },
+                        onValueChangeFinished = {
+                            val snapped = ((maxCap / 500f).roundToInt() * 500).coerceIn(0, 10_000)
+                            viewModel.setMaxStored(snapped)
+                        },
+                        valueRange = 0f..10_000f,
+                        steps = 19,
                     )
                 }
 

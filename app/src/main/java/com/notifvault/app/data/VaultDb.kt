@@ -375,16 +375,10 @@ class VaultDb private constructor(context: Context) :
             buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
         }
 
-    fun labelFor(packageName: String): String? =
+    fun distinctAppCount(since: Long): Int =
         readableDatabase.rawQuery(
-            "SELECT app_label FROM $TABLE WHERE package_name = ? LIMIT 1",
-            arrayOf(packageName),
-        ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
-
-    fun countFor(packageName: String, since: Long): Int =
-        readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM $TABLE WHERE package_name = ? AND posted_at >= ?",
-            arrayOf(packageName, since.toString()),
+            "SELECT COUNT(DISTINCT package_name) FROM $TABLE WHERE posted_at >= ?",
+            arrayOf(since.toString()),
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     /** Busiest apps since [since], for the Analytics screen. */
@@ -433,12 +427,18 @@ class VaultDb private constructor(context: Context) :
             arrayOf(from.toString(), to.toString()),
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
-    /** Every record in a time window, oldest first - used by the exporters. */
-    fun exportRange(from: Long, to: Long): List<NotificationRecord> =
-        readableDatabase.rawQuery(
-            "SELECT * FROM $TABLE WHERE posted_at >= ? AND posted_at <= ? ORDER BY posted_at ASC",
-            arrayOf(from.toString(), to.toString()),
-        ).use { c -> buildList { while (c.moveToNext()) add(c.toRecord()) } }
+    /** Every record matching [filter], oldest first - used by the exporters. */
+    fun exportMatching(filter: HistoryFilter): List<NotificationRecord> {
+        val (where, args) = buildWhere(filter)
+        val sql = buildString {
+            append("SELECT * FROM $TABLE")
+            if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
+            append(" ORDER BY posted_at ASC")
+        }
+        return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+            buildList { while (c.moveToNext()) add(c.toRecord()) }
+        }
+    }
 
     // -------------------------------------------------------------- internal
 

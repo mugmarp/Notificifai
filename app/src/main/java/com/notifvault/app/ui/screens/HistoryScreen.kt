@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
@@ -40,6 +42,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -138,6 +142,8 @@ fun HistoryScreen(
 
     val visibleRecords = records
 
+    var showMenu by remember { mutableStateOf(false) }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -161,6 +167,42 @@ fun HistoryScreen(
                             imageVector = if (searchVisible) Icons.Filled.Close else Icons.Filled.Search,
                             contentDescription = if (searchVisible) "Close search" else "Search",
                         )
+                    }
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "More options",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Export CSV") },
+                                onClick = {
+                                    showMenu = false
+                                    onExportCsv()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export JSON") },
+                                onClick = {
+                                    showMenu = false
+                                    onExportJson()
+                                },
+                            )
+                            if (settings.totalStored > 0) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete all history") },
+                                    onClick = {
+                                        showMenu = false
+                                        confirmClearAll = true
+                                    },
+                                )
+                            }
+                        }
                     }
                 },
             )
@@ -283,7 +325,8 @@ fun HistoryScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 520.dp)
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp),
             ) {
                 Text(
                     text = "Filter by app",
@@ -297,27 +340,34 @@ fun HistoryScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                packages.forEach { (pkg, label) ->
-                    Row(
+                } else {
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewModel.togglePackageFilter(pkg) }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
                     ) {
-                        AppIcon(packageName = pkg, label = label, size = 36.dp)
-                        Text(
-                            text = label,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Checkbox(
-                            checked = pkg in filter.packages,
-                            onCheckedChange = { viewModel.togglePackageFilter(pkg) },
-                        )
+                        packages.forEach { (pkg, label) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.togglePackageFilter(pkg) }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                AppIcon(packageName = pkg, label = label, size = 36.dp)
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Checkbox(
+                                    checked = pkg in filter.packages,
+                                    onCheckedChange = { viewModel.togglePackageFilter(pkg) },
+                                )
+                            }
+                        }
                     }
                 }
                 if (filter.packages.isNotEmpty()) {
@@ -608,7 +658,7 @@ private fun NotificationRow(
                 }
             }
 
-            IconButton(onClick = onToggleStar, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onToggleStar) {
                 Icon(
                     imageVector = if (record.starred) Icons.Filled.Star else Icons.Filled.StarBorder,
                     contentDescription = if (record.starred) "Unstar" else "Star",

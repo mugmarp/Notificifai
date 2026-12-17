@@ -59,16 +59,6 @@ class AppCatalog(context: Context) {
         }
     }
 
-    /** True when the app is currently installed (it may have been uninstalled). */
-    fun isInstalled(packageName: String): Boolean {
-        return try {
-            packageManager.getApplicationInfo(packageName, 0)
-            true
-        } catch (e: Exception) {
-            false
-        }
-    }
-
     /** Launches an app by package name. Returns false if there is no launch intent. */
     fun launch(packageName: String): Boolean {
         val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return false

@@ -1,6 +1,10 @@
 package com.notifvault.app.util
 
 import com.notifvault.app.data.NotificationRecord
+import java.io.BufferedWriter
+import java.io.OutputStream
+import java.io.OutputStreamWriter
+import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -9,8 +13,8 @@ import java.util.Locale
 /**
  * Turns vault records into files the user can keep elsewhere.
  *
- * Exports are produced as text and handed to Android's document picker, so the
- * user chooses the destination and the app never needs storage permissions.
+ * Exports are streamed as UTF-8 text and handed to Android's document picker,
+ * so the user chooses the destination and the app never needs storage permissions.
  */
 object Exporter {
 
@@ -19,22 +23,31 @@ object Exporter {
         JSON("json", "application/json"),
     }
 
-    private val timestampFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
     private val fileStampFormat = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
     private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
 
     fun fileName(format: Format, prefix: String = "notification-vault"): String =
         "$prefix-${fileStampFormat.format(Instant.now().atZone(ZoneId.systemDefault()))}.${format.extension}"
 
+    fun writeTo(records: List<NotificationRecord>, format: Format, out: OutputStream) {
+        BufferedWriter(OutputStreamWriter(out, StandardCharsets.UTF_8)).use { writer ->
+            when (format) {
+                Format.CSV -> writeCsv(records, writer)
+                Format.JSON -> writeJson(records, writer)
+            }
+            writer.flush()
+        }
+    }
+
     fun render(records: List<NotificationRecord>, format: Format): String = when (format) {
-        Format.CSV -> toCsv(records)
-        Format.JSON -> toJson(records)
+        Format.CSV -> buildString { writeCsv(records, this) }
+        Format.JSON -> buildString { writeJson(records, this) }
     }
 
     // -------------------------------------------------------------------- CSV
 
-    private fun toCsv(records: List<NotificationRecord>): String = buildString {
-        append(
+    private fun writeCsv(records: List<NotificationRecord>, out: Appendable) {
+        out.append(
             "timestamp,app,package,title,sender,conversation,body,actions," +
                 "channel,category,is_ongoing,is_read,starred,during_quiet_hours\n",
         )
@@ -55,8 +68,8 @@ object Exporter {
                 r.starred.toString(),
                 r.duringQuietHours.toString(),
             )
-            append(cells.joinToString(",") { escapeCsv(it) })
-            append('\n')
+            out.append(cells.joinToString(",") { escapeCsv(it) })
+            out.append('\n')
         }
     }
 
@@ -68,34 +81,34 @@ object Exporter {
 
     // ------------------------------------------------------------------- JSON
 
-    private fun toJson(records: List<NotificationRecord>): String = buildString {
-        append("{\n")
-        append("  \"generator\": \"Notification Vault\",\n")
-        append("  \"exported_at\": \"${iso(System.currentTimeMillis())}\",\n")
-        append("  \"count\": ${records.size},\n")
-        append("  \"notifications\": [\n")
+    private fun writeJson(records: List<NotificationRecord>, out: Appendable) {
+        out.append("{\n")
+        out.append("  \"generator\": \"Notification Vault\",\n")
+        out.append("  \"exported_at\": \"${iso(System.currentTimeMillis())}\",\n")
+        out.append("  \"count\": ${records.size},\n")
+        out.append("  \"notifications\": [\n")
         records.forEachIndexed { index, r ->
-            append("    {")
-            append("\"timestamp\": \"${iso(r.postedAt)}\", ")
-            append("\"app\": ${jsonString(r.appLabel)}, ")
-            append("\"package\": ${jsonString(r.packageName)}, ")
-            append("\"title\": ${jsonString(r.title)}, ")
-            append("\"sender\": ${jsonString(r.sender)}, ")
-            append("\"conversation\": ${jsonString(r.conversationTitle)}, ")
-            append("\"body\": ${jsonString(r.body)}, ")
-            append("\"actions\": ${jsonString(r.actions)}, ")
-            append("\"channel\": ${jsonString(r.channelId)}, ")
-            append("\"category\": ${jsonString(r.category)}, ")
-            append("\"is_ongoing\": ${r.isOngoing}, ")
-            append("\"is_read\": ${r.isRead}, ")
-            append("\"starred\": ${r.starred}, ")
-            append("\"during_quiet_hours\": ${r.duringQuietHours}")
-            append("}")
-            if (index != records.lastIndex) append(',')
-            append('\n')
+            out.append("    {")
+            out.append("\"timestamp\": \"${iso(r.postedAt)}\", ")
+            out.append("\"app\": ${jsonString(r.appLabel)}, ")
+            out.append("\"package\": ${jsonString(r.packageName)}, ")
+            out.append("\"title\": ${jsonString(r.title)}, ")
+            out.append("\"sender\": ${jsonString(r.sender)}, ")
+            out.append("\"conversation\": ${jsonString(r.conversationTitle)}, ")
+            out.append("\"body\": ${jsonString(r.body)}, ")
+            out.append("\"actions\": ${jsonString(r.actions)}, ")
+            out.append("\"channel\": ${jsonString(r.channelId)}, ")
+            out.append("\"category\": ${jsonString(r.category)}, ")
+            out.append("\"is_ongoing\": ${r.isOngoing}, ")
+            out.append("\"is_read\": ${r.isRead}, ")
+            out.append("\"starred\": ${r.starred}, ")
+            out.append("\"during_quiet_hours\": ${r.duringQuietHours}")
+            out.append("}")
+            if (index != records.lastIndex) out.append(',')
+            out.append('\n')
         }
-        append("  ]\n")
-        append("}\n")
+        out.append("  ]\n")
+        out.append("}\n")
     }
 
     /** Quotes a JSON string, escaping the characters JSON requires. */
@@ -119,8 +132,4 @@ object Exporter {
 
     private fun iso(epochMillis: Long): String =
         isoFormat.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
-
-    @Suppress("unused")
-    private fun readable(epochMillis: Long): String =
-        timestampFormat.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 }

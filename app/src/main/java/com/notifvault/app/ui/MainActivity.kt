@@ -66,8 +66,9 @@ import com.notifvault.app.ui.screens.SettingsScreen
 import com.notifvault.app.ui.theme.NotificationVaultTheme
 import com.notifvault.app.util.Exporter
 import com.notifvault.app.util.NotificationAccess
-import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
 
@@ -133,13 +134,22 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
         scope.launch {
             try {
                 val records = viewModel.recordsForExport()
-                val text = Exporter.render(records, format)
-                context.contentResolver.openOutputStream(uri)?.use { stream ->
-                    stream.write(text.toByteArray(StandardCharsets.UTF_8))
-                } ?: error("Could not open the chosen file")
-                records.size
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        Exporter.writeTo(records, format, stream)
+                    } ?: error("Could not open the chosen file")
+                }
+                Toast.makeText(
+                    context,
+                    "Exported ${records.size} notifications",
+                    Toast.LENGTH_SHORT,
+                ).show()
             } catch (e: Exception) {
-                // Error handling
+                Toast.makeText(
+                    context,
+                    "Export failed: ${e.message ?: "unknown error"}",
+                    Toast.LENGTH_LONG,
+                ).show()
             }
         }
     }

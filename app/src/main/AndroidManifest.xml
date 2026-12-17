@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Lets the app post its own "now capturing" status notification on
-         Android 13+ (API 33+). Not required to read other apps' notifications. -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
     <!-- Needed to resolve a package name to a human-readable app name and icon
          when the History screen renders. Restricted to launchable apps so the app
          stays within Play Store policy. -->

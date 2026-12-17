@@ -120,7 +120,7 @@ fun AnalyticsScreen(viewModel: VaultViewModel) {
                             modifier = Modifier.weight(1f),
                         )
                         StatTile(
-                            value = state.topApps.size.toString(),
+                            value = state.activeAppCount.toString(),
                             caption = "Apps",
                             modifier = Modifier.weight(1f),
                         )
@@ -160,22 +160,46 @@ fun AnalyticsScreen(viewModel: VaultViewModel) {
                                     .fillMaxWidth()
                                     .height(90.dp),
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = state.daily.first().first,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = state.daily.last().first,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
 
                 item {
-                    SectionCard(
-                        title = "Loudest apps",
-                        subtitle = "Ranked by how many notifications they sent",
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = 4.dp, top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        if (state.topApps.isEmpty()) {
-                            Text(
-                                text = "No data in this window.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = "Loudest apps",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (state.topApps.isEmpty()) {
+                                "No data in this window."
+                            } else {
+                                "Top ${state.topApps.size} by notifications sent"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 
@@ -291,9 +315,15 @@ private fun DailyBars(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight((count.toFloat() / max).coerceIn(0.03f, 1f))
+                    .fillMaxHeight(
+                        if (count == 0) 0.03f
+                        else (count.toFloat() / max).coerceIn(0.06f, 1f),
+                    )
                     .clip(RoundedCornerShape(3.dp))
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(
+                        if (count > 0) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                    ),
             )
         }
     }

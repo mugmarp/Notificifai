@@ -193,11 +193,24 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             val now = System.currentTimeMillis()
             val since = now - days * 24L * 60L * 60L * 1000L
             _analytics.value = withContext(Dispatchers.IO) {
+                val rawDaily = db.dailyCounts(since, now).toMap()
+                val zone = java.time.ZoneId.systemDefault()
+                val endDate = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+                val startDate = endDate.minusDays((days - 1).coerceAtLeast(0).toLong())
+                val filledDaily = buildList {
+                    var cursor = startDate
+                    while (!cursor.isAfter(endDate)) {
+                        val key = cursor.toString()
+                        add(key to (rawDaily[key] ?: 0))
+                        cursor = cursor.plusDays(1)
+                    }
+                }
                 AnalyticsState(
                     windowDays = days,
                     topApps = db.topApps(since),
+                    activeAppCount = db.distinctAppCount(since),
                     hourly = db.hourlyHistogram(since),
-                    daily = db.dailyCounts(since, now),
+                    daily = filledDaily,
                     totalInWindow = db.countBetween(since, now),
                 )
             }
@@ -339,21 +352,30 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshApps() {
         viewModelScope.launch {
             val (apps, rules) = withContext(Dispatchers.IO) {
-                catalog.installedApps() to settings.allRules()
+                val launcherApps = catalog.installedApps()
+                val knownPkgs = launcherApps.mapTo(HashSet()) { it.packageName }
+                val vaultExtras = db.packagesInVault()
+                    .filter { (pkg, _) -> pkg !in knownPkgs }
+                    .map { (pkg, label) ->
+                        InstalledApp(
+                            packageName = pkg,
+                            label = label.ifBlank { pkg },
+                            isSystem = true,
+                        )
+                    }
+                val combined = (launcherApps + vaultExtras).sortedBy { it.label.lowercase() }
+                combined to settings.allRules()
             }
             _installedApps.value = apps
             _appRules.value = rules
         }
     }
 
-    fun appLabel(pkg: String): String = catalog.labelFor(pkg)
-
     fun launchApp(pkg: String): Boolean = catalog.launch(pkg)
 
-    /** Records for the export picker, honouring the current filter's date range. */
+    /** Records for the export picker, honouring all active History filters. */
     suspend fun recordsForExport(): List<NotificationRecord> = withContext(Dispatchers.IO) {
-        val f = _filter.value
-        db.exportRange(f.from ?: 0L, f.to ?: Long.MAX_VALUE)
+        db.exportMatching(_filter.value)
     }
 
     private inline fun update(block: () -> Unit) {
@@ -366,6 +388,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 data class AnalyticsState(
     val windowDays: Int = 30,
     val topApps: List<AppCount> = emptyList(),
+    val activeAppCount: Int = 0,
     val hourly: IntArray = IntArray(24),
     val daily: List<Pair<String, Int>> = emptyList(),
     val totalInWindow: Int = 0,
@@ -377,6 +400,7 @@ data class AnalyticsState(
         if (other !is AnalyticsState) return false
         return windowDays == other.windowDays &&
             topApps == other.topApps &&
+            activeAppCount == other.activeAppCount &&
             hourly.contentEquals(other.hourly) &&
             daily == other.daily &&
             totalInWindow == other.totalInWindow
@@ -385,6 +409,7 @@ data class AnalyticsState(
     override fun hashCode(): Int {
         var result = windowDays
         result = 31 * result + topApps.hashCode()
+        result = 31 * result + activeAppCount
         result = 31 * result + hourly.contentHashCode()
         result = 31 * result + daily.hashCode()
         result = 31 * result + totalInWindow
