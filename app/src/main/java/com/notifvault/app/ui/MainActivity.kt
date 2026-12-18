@@ -8,47 +8,56 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -66,6 +75,7 @@ import com.notifvault.app.ui.screens.AppRulesScreen
 import com.notifvault.app.ui.screens.HistoryScreen
 import com.notifvault.app.ui.screens.LockScreen
 import com.notifvault.app.ui.screens.SettingsScreen
+import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import com.notifvault.app.ui.theme.NotificationVaultTheme
 import com.notifvault.app.util.Exporter
 import com.notifvault.app.util.NotificationAccess
@@ -79,12 +89,14 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            NotificationVaultTheme {
+            val viewModel: VaultViewModel = viewModel()
+            val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+            NotificationVaultTheme(dynamicColor = settings.useDynamicColor) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    VaultRoot()
+                    VaultRoot(viewModel = viewModel)
                 }
             }
         }
@@ -100,12 +112,13 @@ private enum class Tab(val route: String, val label: String, val icon: androidx.
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
+private fun VaultRoot(viewModel: VaultViewModel) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination
 
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+    val colors = LocalNoticifaiColors.current
 
     // Re-read settings every time the app comes to the foreground: the user may
     // have granted notification access, or set a PIN, in system Settings.
@@ -239,23 +252,37 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                Tab.entries.forEach { tab ->
-                    val selected = currentRoute?.hierarchy?.any { it.route == tab.route } == true
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+            Column {
+                HorizontalDivider(color = colors.hairlineBorder, thickness = 1.dp)
+                NavigationBar(
+                    containerColor = colors.cardSurface,
+                    tonalElevation = 0.dp,
+                ) {
+                    Tab.entries.forEach { tab ->
+                        val selected = currentRoute?.hierarchy?.any { it.route == tab.route } == true
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                    )
+                            },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                indicatorColor = colors.limeTintSurface,
+                                selectedIconColor = colors.limeTintContent,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            modifier = Modifier.testTag("nav_${tab.route}"),
+                        )
+                    }
                 }
             }
         },
@@ -319,6 +346,7 @@ private fun VaultRoot(viewModel: VaultViewModel = viewModel()) {
  */
 @Composable
 private fun GrantAccessBanner(onGrant: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = LocalNoticifaiColors.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -326,12 +354,13 @@ private fun GrantAccessBanner(onGrant: () -> Unit, modifier: Modifier = Modifier
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.errorContainer,
+            color = colors.dangerSurface,
             contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            shape = MaterialTheme.shapes.medium,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, colors.dangerBorder),
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -341,11 +370,13 @@ private fun GrantAccessBanner(onGrant: () -> Unit, modifier: Modifier = Modifier
                     Icon(
                         imageVector = Icons.Filled.Shield,
                         contentDescription = null,
+                        tint = colors.dangerContent,
                         modifier = Modifier.size(22.dp),
                     )
                     Text(
                         text = "Notification access is off",
                         style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
                 Text(
@@ -353,7 +384,15 @@ private fun GrantAccessBanner(onGrant: () -> Unit, modifier: Modifier = Modifier
                         "allows you to do this from system Settings.",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Button(onClick = onGrant) { Text("Open notification access") }
+                Button(
+                    onClick = onGrant,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.dangerContent,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.testTag("grant_access_button"),
+                ) { Text("Open notification access") }
             }
         }
     }
@@ -367,11 +406,18 @@ private fun WelcomeDialog(
 ) {
     AlertDialog(
         onDismissRequest = {},
-        properties = androidx.compose.ui.window.DialogProperties(
+        shape = RoundedCornerShape(28.dp),
+        properties = DialogProperties(
             dismissOnBackPress = false,
             dismissOnClickOutside = false,
         ),
-        icon = { Icon(Icons.Filled.Shield, contentDescription = null) },
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Shield,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
         title = { Text("How Noticifai handles your data") },
         text = {
             Text(
@@ -385,12 +431,21 @@ private fun WelcomeDialog(
             )
         },
         confirmButton = {
-            Button(onClick = if (accessGranted) onContinue else onGrantAccess) {
+            Button(
+                onClick = if (accessGranted) onContinue else onGrantAccess,
+                shape = CircleShape,
+                modifier = Modifier.testTag("welcome_confirm_button"),
+            ) {
                 Text(if (accessGranted) "Continue" else "Continue & Grant Access")
             }
         },
         dismissButton = if (!accessGranted) {
-            { TextButton(onClick = onContinue) { Text("Later") } }
+            {
+                TextButton(
+                    onClick = onContinue,
+                    modifier = Modifier.testTag("welcome_later_button"),
+                ) { Text("Later") }
+            }
         } else null,
     )
 }

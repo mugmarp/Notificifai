@@ -1,40 +1,53 @@
 package com.notifvault.app.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,6 +57,16 @@ import com.notifvault.app.ui.VaultViewModel
 import com.notifvault.app.ui.components.AppIcon
 import com.notifvault.app.ui.components.EmptyState
 import com.notifvault.app.ui.components.Pill
+import com.notifvault.app.ui.components.VaultSearchField
+import com.notifvault.app.ui.theme.LocalNoticifaiColors
+
+private enum class AppCategoryFilter(val label: String) {
+    ALL("All"),
+    USER("Your apps"),
+    SYSTEM("System"),
+    CUSTOM("Custom"),
+    HIDDEN("Hidden"),
+}
 
 /**
  * Per-app capture control: choose which apps are recorded, and how strictly.
@@ -54,29 +77,63 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val apps by viewModel.installedApps.collectAsStateWithLifecycle()
     val rules by viewModel.appRules.collectAsStateWithLifecycle()
+    val colors = LocalNoticifaiColors.current
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         viewModel.refreshApps()
     }
 
     var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(AppCategoryFilter.ALL) }
 
-    val filtered = remember(apps, query) {
-        if (query.isBlank()) apps
-        else apps.filter {
-            it.label.contains(query, ignoreCase = true) ||
-                it.packageName.contains(query, ignoreCase = true)
-        }
+    val customCount = remember(rules, settings.hiddenPackages) {
+        val modifiedModes = rules.count { it.value != TrackMode.ALWAYS }
+        modifiedModes + settings.hiddenPackages.size
+    }
+
+    val filtered = remember(apps, query, category, rules, settings.hiddenPackages) {
+        apps.asSequence()
+            .filter { app ->
+                when (category) {
+                    AppCategoryFilter.ALL -> true
+                    AppCategoryFilter.USER -> !app.isSystem
+                    AppCategoryFilter.SYSTEM -> app.isSystem
+                    AppCategoryFilter.CUSTOM ->
+                        (rules[app.packageName] ?: TrackMode.ALWAYS) != TrackMode.ALWAYS
+                    AppCategoryFilter.HIDDEN -> app.packageName in settings.hiddenPackages
+                }
+            }
+            .filter { app ->
+                query.isBlank() ||
+                    app.label.contains(query, ignoreCase = true) ||
+                    app.packageName.contains(query, ignoreCase = true)
+            }
+            .sortedWith(
+                compareBy<InstalledApp> { it.isSystem }
+                    .thenBy { it.label.lowercase() },
+            )
+            .toList()
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 title = {
                     Column {
-                        Text("Apps")
                         Text(
-                            text = "Choose what gets recorded",
+                            text = "Apps",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (customCount > 0) {
+                                "${apps.size} installed · $customCount customized"
+                            } else {
+                                "Choose what gets recorded"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -90,29 +147,62 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            OutlinedTextField(
+            VaultSearchField(
                 value = query,
                 onValueChange = { query = it },
+                placeholder = "Search apps or packages",
+                testTag = "apps_search_input",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                placeholder = { Text("Search apps") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
-            )
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppCategoryFilter.entries.forEach { option ->
+                    val selected = category == option
+                    FilterChip(
+                        selected = selected,
+                        onClick = { category = option },
+                        shape = CircleShape,
+                        label = { Text(option.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = colors.cardSurface,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = colors.hairlineBorder,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("apps_filter_${option.name.lowercase()}"),
+                    )
+                }
+            }
 
             if (filtered.isEmpty()) {
                 EmptyState(
                     icon = Icons.Filled.Apps,
                     title = "No apps match",
-                    message = "Try a different search term.",
+                    message = if (category != AppCategoryFilter.ALL) {
+                        "Try switching to All apps or clearing your search."
+                    } else {
+                        "Try a different search term."
+                    },
                 )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
+                    contentPadding = PaddingValues(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 4.dp,
                         bottom = 24.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -134,7 +224,6 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppRuleRow(
     app: InstalledApp,
@@ -143,26 +232,71 @@ private fun AppRuleRow(
     onModeChange: (TrackMode) -> Unit,
     onToggleHidden: () -> Unit,
 ) {
-    Column(
+    val colors = LocalNoticifaiColors.current
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val (modeLabel, modeBg, modeFg, modeBorder) = when (mode) {
+        TrackMode.ALWAYS -> Quad(
+            "Always",
+            colors.cardSurfaceElevated,
+            MaterialTheme.colorScheme.onSurface,
+            colors.hairlineBorder,
+        )
+        TrackMode.UNREAD_ONLY -> Quad(
+            "Unread",
+            colors.limeTintSurface,
+            colors.limeTintContent,
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+        )
+        TrackMode.NEVER -> Quad(
+            "Never",
+            colors.dangerSurface,
+            colors.dangerContent,
+            colors.dangerBorder,
+        )
+    }
+
+    Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .testTag("app_rule_${app.packageName}"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.cardSurface),
+        border = BorderStroke(1.dp, colors.hairlineBorder),
     ) {
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AppIcon(packageName = app.packageName, label = app.label, size = 40.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = app.label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            AppIcon(packageName = app.packageName, label = app.label, size = 42.dp)
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = app.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (app.isSystem) {
+                        Pill(
+                            text = "Sys",
+                            container = colors.cardSurfaceElevated,
+                            content = MaterialTheme.colorScheme.onSurfaceVariant,
+                            borderColor = colors.hairlineBorder,
+                        )
+                    }
+                }
                 Text(
                     text = app.packageName,
                     style = MaterialTheme.typography.labelSmall,
@@ -171,47 +305,82 @@ private fun AppRuleRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (app.isSystem) {
-                Pill(text = "System")
-            }
-            IconButton(onClick = onToggleHidden) {
-                Icon(
-                    imageVector = if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                    contentDescription = if (hidden) {
-                        "Show in History"
-                    } else {
-                        "Hide from History"
-                    },
-                    tint = if (hidden) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outline
-                    },
-                )
-            }
-        }
 
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            val options = listOf(
-                TrackMode.ALWAYS to "Always",
-                TrackMode.UNREAD_ONLY to "Unread only",
-                TrackMode.NEVER to "Never",
-            )
-            options.forEachIndexed { index, (value, label) ->
-                SegmentedButton(
-                    selected = mode == value,
-                    onClick = { onModeChange(value) },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                    label = {
+            Box {
+                Surface(
+                    onClick = { menuExpanded = true },
+                    shape = CircleShape,
+                    color = modeBg,
+                    contentColor = modeFg,
+                    border = BorderStroke(1.dp, modeBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("mode_pill_${app.packageName}"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
+                            text = modeLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
-                    },
-                    modifier = Modifier.weight(1f),
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Change capture mode",
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    listOf(
+                        Triple(TrackMode.ALWAYS, "Always", "Record every notification"),
+                        Triple(TrackMode.UNREAD_ONLY, "Unread only", "Ignore ongoing alerts"),
+                        Triple(TrackMode.NEVER, "Never", "Do not store anything"),
+                    ).forEach { (value, title, subtitle) ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(title, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            trailingIcon = if (mode == value) {
+                                { Icon(Icons.Filled.Check, contentDescription = null) }
+                            } else null,
+                            onClick = {
+                                menuExpanded = false
+                                onModeChange(value)
+                            },
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onToggleHidden,
+                modifier = Modifier.testTag("hide_toggle_${app.packageName}"),
+            ) {
+                Icon(
+                    imageVector = if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = if (hidden) "Show in History" else "Hide from History",
+                    tint = if (hidden) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
     }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)

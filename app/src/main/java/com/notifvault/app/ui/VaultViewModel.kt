@@ -44,6 +44,7 @@ data class SettingsState(
     val biometricUnlockEnabled: Boolean = false,
     val hasPin: Boolean = false,
     val hasSeenWelcome: Boolean = true,
+    val useDynamicColor: Boolean = false,
     val totalStored: Int = 0,
 )
 
@@ -169,6 +170,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         biometricUnlockEnabled = settings.biometricUnlockEnabled,
         hasPin = settings.pinHash.isNotEmpty(),
         hasSeenWelcome = settings.hasSeenWelcome,
+        useDynamicColor = settings.useDynamicColor,
         totalStored = 0,
     )
 
@@ -410,6 +412,8 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         ) == BiometricManager.BIOMETRIC_SUCCESS
 
     fun markWelcomeSeen() = update { settings.hasSeenWelcome = true }
+
+    fun setUseDynamicColor(value: Boolean) = update { settings.useDynamicColor = value }
 
     // ------------------------------------------------------------------ apps
 

@@ -1,36 +1,59 @@
 package com.notifvault.app.ui.components
 
+import android.util.LruCache
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import android.util.LruCache
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.graphics.drawable.toBitmap
+import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -89,8 +112,7 @@ private object AppIconCache {
 
 /**
  * An app's launcher icon, decoded off the main thread and cached across screens.
- * Falls back to the first letter of the label on a tinted circle
- * if the icon cannot be loaded.
+ * Clipped to a soft squircle with a fallback initial badge if unavailable.
  */
 @Composable
 fun AppIcon(
@@ -100,6 +122,8 @@ fun AppIcon(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val colors = LocalNoticifaiColors.current
+    val squircle = RoundedCornerShape(size * 0.28f)
     val bitmap by produceState<ImageBitmap?>(
         initialValue = AppIconCache.get(packageName),
         key1 = packageName,
@@ -123,23 +147,110 @@ fun AppIcon(
         Image(
             bitmap = loaded,
             contentDescription = label,
-            modifier = modifier.size(size),
+            modifier = modifier
+                .size(size)
+                .clip(squircle),
         )
     } else {
         Box(
             modifier = modifier
                 .size(size)
-                .background(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(size / 4),
-                ),
+                .clip(squircle)
+                .background(colors.cardSurfaceElevated, squircle)
+                .border(1.dp, colors.hairlineBorder, squircle),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label.take(1).uppercase(),
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
             )
+        }
+    }
+}
+
+/** Rounded modern search bar replacing boxy default TextField outlines. */
+@Composable
+fun VaultSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    testTag: String = "search_input",
+    onSearch: (() -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
+) {
+    val colors = LocalNoticifaiColors.current
+    var focused by remember { mutableStateOf(false) }
+    val borderColor = if (focused) MaterialTheme.colorScheme.primary else colors.hairlineBorder
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.cardSurface,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(testTag)
+                        .onFocusChanged { focused = it.isFocused },
+                )
+            }
+            if (value.isNotEmpty()) {
+                IconButton(
+                    onClick = { onValueChange("") },
+                    modifier = Modifier.testTag("clear_search_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Clear search",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            trailingAction?.invoke()
         }
     }
 }
@@ -152,6 +263,7 @@ fun EmptyState(
     message: String,
     modifier: Modifier = Modifier,
 ) {
+    val colors = LocalNoticifaiColors.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -159,26 +271,37 @@ fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(56.dp),
-            tint = MaterialTheme.colorScheme.outline,
-        )
+        Box(
+            modifier = Modifier
+                .size(68.dp)
+                .clip(CircleShape)
+                .background(colors.cardSurfaceElevated, CircleShape)
+                .border(1.dp, colors.hairlineBorder, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(32.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
         )
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
     }
 }
 
-/** A titled card used to group related settings. */
+/** A titled, 1.dp hairline-bordered card used to group related sections and settings. */
 @Composable
 fun SectionCard(
     title: String,
@@ -186,17 +309,18 @@ fun SectionCard(
     subtitle: String? = null,
     content: @Composable () -> Unit,
 ) {
+    val colors = LocalNoticifaiColors.current
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        ),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.cardSurface),
+        border = BorderStroke(1.dp, colors.hairlineBorder),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
@@ -215,7 +339,7 @@ fun SectionCard(
     }
 }
 
-/** One number with a caption, used on the Analytics screen. */
+/** One number with a caption, used on the Analytics and Recovery screens. */
 @Composable
 fun StatTile(
     value: String,
@@ -223,18 +347,19 @@ fun StatTile(
     modifier: Modifier = Modifier,
     accent: Color = MaterialTheme.colorScheme.primary,
 ) {
+    val colors = LocalNoticifaiColors.current
     Card(
         modifier = modifier,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        ),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.cardSurface),
+        border = BorderStroke(1.dp, colors.hairlineBorder),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 16.dp, horizontal = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = value,
@@ -253,27 +378,32 @@ fun StatTile(
     }
 }
 
-/** Small coloured pill, e.g. "Quiet hours" or an app name. */
+/** Compact pill badge, e.g. "System", "Quiet hours", or a status indicator. */
 @Composable
 fun Pill(
     text: String,
     modifier: Modifier = Modifier,
     container: Color = MaterialTheme.colorScheme.secondaryContainer,
     content: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+    shape: Shape = CircleShape,
+    borderColor: Color? = null,
 ) {
+    val base = modifier
+        .clip(shape)
+        .background(container, shape)
+        .let { if (borderColor != null) it.border(1.dp, borderColor, shape) else it }
+        .padding(horizontal = 9.dp, vertical = 3.dp)
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall,
         color = content,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = modifier
-            .background(container, RoundedCornerShape(6.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+        modifier = base,
     )
 }
 
-/** A right-aligned label/value pair for settings rows. */
+/** A clean title/subtitle/trailing row inside a SectionCard. */
 @Composable
 fun SettingRow(
     title: String,
@@ -288,7 +418,10 @@ fun SettingRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(text = title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle != null) {
                 Text(

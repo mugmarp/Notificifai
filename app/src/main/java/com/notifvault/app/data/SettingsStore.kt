@@ -153,6 +153,10 @@ class SettingsStore private constructor(context: Context) {
         get() = prefs.getBoolean(KEY_SEEN_WELCOME, false)
         set(value) = prefs.edit().putBoolean(KEY_SEEN_WELCOME, value).apply()
 
+    var useDynamicColor: Boolean
+        get() = prefs.getBoolean(KEY_USE_DYNAMIC_COLOR, false)
+        set(value) = prefs.edit().putBoolean(KEY_USE_DYNAMIC_COLOR, value).apply()
+
     /** Last time the retention sweep ran, so it costs at most one query an hour. */
     var lastSweepAt: Long
         get() = prefs.getLong(KEY_LAST_SWEEP, 0L)
@@ -175,6 +179,7 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_LOCK_FAILED_ATTEMPTS = "lock_failed_attempts"
         private const val KEY_LOCKOUT_UNTIL = "lockout_until"
         private const val KEY_SEEN_WELCOME = "seen_welcome"
+        private const val KEY_USE_DYNAMIC_COLOR = "use_dynamic_color"
         private const val KEY_LAST_SWEEP = "last_sweep"
 
         @Volatile

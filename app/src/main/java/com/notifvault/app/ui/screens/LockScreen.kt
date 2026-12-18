@@ -2,6 +2,7 @@ package com.notifvault.app.ui.screens
 
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -25,15 +27,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -43,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.notifvault.app.ui.VaultViewModel
+import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -59,6 +63,7 @@ fun LockScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
+    val colors = LocalNoticifaiColors.current
 
     val scope = rememberCoroutineScope()
     var pin by remember { mutableStateOf("") }
@@ -111,7 +116,10 @@ fun LockScreen(
         if (canUseBiometrics) attemptBiometric()
     }
 
-    Surface(modifier = Modifier.fillMaxSize()) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -119,16 +127,25 @@ fun LockScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Icon(
-                imageVector = Icons.Filled.Lock,
-                contentDescription = null,
-                modifier = Modifier.size(48.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(colors.limeTintSurface, CircleShape)
+                    .border(1.dp, colors.hairlineBorder, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
             Text(
                 text = "Noticifai is locked",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
             )
             Text(
@@ -177,7 +194,12 @@ fun LockScreen(
             }
 
             if (canUseBiometrics) {
-                TextButton(onClick = { attemptBiometric() }) {
+                TextButton(
+                    onClick = { attemptBiometric() },
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .testTag("use_biometrics_button"),
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Fingerprint,
                         contentDescription = null,
@@ -208,6 +230,7 @@ fun LockScreen(
 
 @Composable
 private fun PinDots(length: Int, hasError: Boolean, modifier: Modifier = Modifier) {
+    val colors = LocalNoticifaiColors.current
     Row(
         modifier = modifier.semantics {
             contentDescription = "$length digits entered"
@@ -224,8 +247,17 @@ private fun PinDots(length: Int, hasError: Boolean, modifier: Modifier = Modifie
                         when {
                             hasError -> MaterialTheme.colorScheme.error
                             filled -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.surfaceVariant
+                            else -> colors.cardSurfaceElevated
                         },
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = when {
+                            hasError -> MaterialTheme.colorScheme.error
+                            filled -> MaterialTheme.colorScheme.primary
+                            else -> colors.hairlineBorder
+                        },
+                        shape = CircleShape,
                     ),
             )
         }
@@ -239,6 +271,7 @@ private fun Keypad(
     onSubmit: () -> Unit,
     submitEnabled: Boolean,
 ) {
+    val colors = LocalNoticifaiColors.current
     val rows = listOf(
         listOf("1", "2", "3"),
         listOf("4", "5", "6"),
@@ -249,24 +282,27 @@ private fun Keypad(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 row.forEach { digit -> KeypadKey(digit) { onDigit(digit) } }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(modifier = Modifier.size(72.dp))
             KeypadKey("0") { onDigit("0") }
             Box(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onBackspace),
+                    .background(colors.cardSurface)
+                    .border(1.dp, colors.hairlineBorder, CircleShape)
+                    .clickable(onClick = onBackspace)
+                    .testTag("pin_backspace_button"),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Backspace,
                     contentDescription = "Delete",
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -274,31 +310,37 @@ private fun Keypad(
         Button(
             onClick = onSubmit,
             enabled = submitEnabled,
+            shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp),
+                .heightIn(min = 50.dp)
+                .padding(top = 8.dp)
+                .testTag("unlock_button"),
         ) { Text("Unlock") }
     }
 }
 
 @Composable
 private fun KeypadKey(label: String, onClick: () -> Unit) {
+    val colors = LocalNoticifaiColors.current
     Box(
         modifier = Modifier
             .size(72.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(colors.cardSurface)
+            .border(1.dp, colors.hairlineBorder, CircleShape)
             .semantics {
                 role = Role.Button
                 contentDescription = label
             }
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .testTag("pin_key_$label"),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }

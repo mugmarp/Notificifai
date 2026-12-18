@@ -1,44 +1,63 @@
 package com.notifvault.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -47,6 +66,7 @@ import com.notifvault.app.ui.VaultViewModel
 import com.notifvault.app.ui.components.Pill
 import com.notifvault.app.ui.components.SectionCard
 import com.notifvault.app.ui.components.SettingRow
+import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -59,6 +79,7 @@ fun SettingsScreen(
     onExportJson: () -> Unit,
 ) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+    val colors = LocalNoticifaiColors.current
 
     val scope = rememberCoroutineScope()
     var keywordInput by remember { mutableStateOf("") }
@@ -73,14 +94,34 @@ fun SettingsScreen(
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Settings") }) },
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+                title = {
+                    Column {
+                        Text(
+                            text = "Settings",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Offline encrypted vault controls",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            )
+        },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
 
@@ -97,13 +138,45 @@ fun SettingsScreen(
                         Switch(
                             checked = settings.masterEnabled,
                             onCheckedChange = viewModel::setMasterEnabled,
+                            modifier = Modifier.testTag("master_capture_switch"),
                         )
                     },
                 )
-                Text(
-                    text = "${settings.totalStored} notifications stored",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Pill(
+                        text = "${settings.totalStored} stored",
+                        container = colors.limeTintSurface,
+                        content = colors.limeTintContent,
+                        borderColor = colors.hairlineBorder,
+                    )
+                    Pill(
+                        text = if (settings.masterEnabled) "• Saving" else "Paused",
+                        container = if (settings.masterEnabled) colors.cardSurfaceElevated else colors.dangerSurface,
+                        content = if (settings.masterEnabled) MaterialTheme.colorScheme.onSurface else colors.dangerContent,
+                        borderColor = if (settings.masterEnabled) colors.hairlineBorder else colors.dangerBorder,
+                    )
+                }
+            }
+
+            // ---------------------------------------------------- appearance
+
+            SectionCard(
+                title = "Appearance",
+                subtitle = "Choose between Noticifai's signature obsidian lime or your wallpaper palette",
+            ) {
+                SettingRow(
+                    title = "Wallpaper dynamic colors",
+                    subtitle = "Off uses Noticifai Obsidian & Electric Lime",
+                    trailing = {
+                        Switch(
+                            checked = settings.useDynamicColor,
+                            onCheckedChange = viewModel::setUseDynamicColor,
+                            modifier = Modifier.testTag("dynamic_color_switch"),
+                        )
+                    },
                 )
             }
 
@@ -111,66 +184,116 @@ fun SettingsScreen(
 
             SectionCard(
                 title = "Retention",
-                subtitle = "Old notifications are deleted automatically",
+                subtitle = "Old notifications are pruned automatically on a schedule",
             ) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val snappedDays = retention.roundToInt().coerceIn(0, 90)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("Keep for", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            text = if (retention <= 0f) "Forever" else "${retention.roundToInt()} days",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        Pill(
+                            text = if (snappedDays <= 0) "Forever" else "$snappedDays days",
+                            container = colors.limeTintSurface,
+                            content = colors.limeTintContent,
                         )
                     }
+                    // steps = 0 avoids Material 3 Expressive's crowded 89 tick-dots on the track.
                     Slider(
                         value = retention,
-                        onValueChange = { retention = it },
+                        onValueChange = { retention = it.roundToInt().toFloat() },
                         onValueChangeFinished = { viewModel.setRetentionDays(retention.roundToInt()) },
                         valueRange = 0f..90f,
-                        // One notch per day, so the label and the value always agree.
-                        steps = 89,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = colors.cardSurfaceElevated,
+                        ),
+                        modifier = Modifier.testTag("retention_days_slider"),
                     )
-                    Text(
-                        text = "Notifications older than this are removed the next time the " +
-                            "app runs or a notification is captured.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            7 to "7 days",
+                            30 to "30 days",
+                            90 to "90 days",
+                            0 to "Forever",
+                        ).forEach { (days, label) ->
+                            PresetChip(
+                                label = label,
+                                selected = snappedDays == days,
+                                onClick = {
+                                    retention = days.toFloat()
+                                    viewModel.setRetentionDays(days)
+                                },
+                            )
+                        }
+                    }
                 }
 
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val snappedCap = ((maxCap / 500f).roundToInt() * 500).coerceIn(0, 10_000)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("Max stored", style = MaterialTheme.typography.bodyLarge)
-                        Text(
+                        Pill(
                             text = if (snappedCap <= 0) "Unlimited" else "$snappedCap",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            container = colors.limeTintSurface,
+                            content = colors.limeTintContent,
                         )
                     }
                     Slider(
                         value = maxCap,
-                        onValueChange = { maxCap = it },
+                        onValueChange = { maxCap = (((it / 500f).roundToInt()) * 500).toFloat() },
                         onValueChangeFinished = {
                             val snapped = ((maxCap / 500f).roundToInt() * 500).coerceIn(0, 10_000)
                             viewModel.setMaxStored(snapped)
                         },
                         valueRange = 0f..10_000f,
-                        steps = 19,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = colors.cardSurfaceElevated,
+                        ),
+                        modifier = Modifier.testTag("max_stored_slider"),
                     )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            1000 to "1,000",
+                            5000 to "5,000",
+                            10_000 to "10,000",
+                            0 to "Unlimited",
+                        ).forEach { (cap, label) ->
+                            PresetChip(
+                                label = label,
+                                selected = snappedCap == cap,
+                                onClick = {
+                                    maxCap = cap.toFloat()
+                                    viewModel.setMaxStored(cap)
+                                },
+                            )
+                        }
+                    }
                 }
 
                 OutlinedButton(
                     onClick = { viewModel.runSweepNow() },
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colors.hairlineBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("clean_up_now_button"),
                 ) { Text("Clean up now") }
             }
 
@@ -186,6 +309,7 @@ fun SettingsScreen(
                         Switch(
                             checked = settings.quietHoursEnabled,
                             onCheckedChange = viewModel::setQuietHoursEnabled,
+                            modifier = Modifier.testTag("quiet_hours_switch"),
                         )
                     },
                 )
@@ -216,36 +340,69 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = keywordInput,
                         onValueChange = { keywordInput = it },
-                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ignore_keyword_input"),
                         placeholder = { Text("e.g. sale, promo") },
                         singleLine = true,
                     )
-                    IconButton(
-                        onClick = {
-                            viewModel.addIgnoreKeyword(keywordInput)
-                            keywordInput = ""
+                    Surface(
+                        shape = CircleShape,
+                        color = if (keywordInput.isNotBlank()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            colors.cardSurfaceElevated
                         },
-                        enabled = keywordInput.isNotBlank(),
+                        border = BorderStroke(1.dp, colors.hairlineBorder),
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add keyword")
+                        IconButton(
+                            onClick = {
+                                viewModel.addIgnoreKeyword(keywordInput)
+                                keywordInput = ""
+                            },
+                            enabled = keywordInput.isNotBlank(),
+                            modifier = Modifier.testTag("add_keyword_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Add keyword",
+                                tint = if (keywordInput.isNotBlank()) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
                     }
                 }
                 if (settings.ignoreKeywords.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        settings.ignoreKeywords.forEach { keyword ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Pill(text = keyword)
-                                IconButton(
-                                    onClick = { viewModel.removeIgnoreKeyword(keyword) },
-                                    modifier = Modifier.padding(start = 2.dp),
-                                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        settings.ignoreKeywords.sorted().forEach { keyword ->
+                            InputChip(
+                                selected = false,
+                                onClick = { viewModel.removeIgnoreKeyword(keyword) },
+                                shape = CircleShape,
+                                label = { Text(keyword) },
+                                trailingIcon = {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
                                         contentDescription = "Remove $keyword",
-                                        modifier = Modifier.padding(2.dp),
+                                        modifier = Modifier.size(16.dp),
                                     )
-                                }
-                            }
+                                },
+                                colors = InputChipDefaults.inputChipColors(
+                                    containerColor = colors.cardSurfaceElevated,
+                                ),
+                                border = InputChipDefaults.inputChipBorder(
+                                    enabled = true,
+                                    selected = false,
+                                    borderColor = colors.hairlineBorder,
+                                ),
+                            )
                         }
                     }
                 }
@@ -254,8 +411,8 @@ fun SettingsScreen(
             // -------------------------------------------------------- privacy
 
             SectionCard(
-                title = "Privacy",
-                subtitle = "Everything stays on this device. No internet permission is declared.",
+                title = "Privacy & App Lock",
+                subtitle = "Everything stays on this device. Zero internet permission.",
             ) {
                 SettingRow(
                     title = "App lock",
@@ -272,6 +429,7 @@ fun SettingsScreen(
                                     else -> viewModel.setAppLockEnabled(enabled)
                                 }
                             },
+                            modifier = Modifier.testTag("app_lock_switch"),
                         )
                     },
                 )
@@ -294,6 +452,7 @@ fun SettingsScreen(
                                 }
                             },
                             enabled = viewModel.hasBiometricsAvailable(),
+                            modifier = Modifier.testTag("biometric_unlock_switch"),
                         )
                     },
                 )
@@ -305,12 +464,21 @@ fun SettingsScreen(
                             showPinDialog = true
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("manage_pin_button"),
                 ) { Text(if (settings.hasPin) "Change PIN" else "Set PIN") }
                 if (settings.hasPin) {
                     OutlinedButton(
                         onClick = { pendingPinAction = PinAuthAction.REMOVE_PIN },
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.hairlineBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("remove_pin_button"),
                     ) { Text("Remove PIN") }
                 }
             }
@@ -321,23 +489,47 @@ fun SettingsScreen(
                 title = "Export and backup",
                 subtitle = "You choose where the file is saved",
             ) {
-                OutlinedButton(
-                    onClick = onExportCsv,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Export as CSV") }
-                OutlinedButton(
-                    onClick = onExportJson,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Export as JSON") }
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onExportCsv,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.hairlineBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("export_csv_button"),
+                    ) { Text("Export CSV") }
+                    OutlinedButton(
+                        onClick = onExportJson,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.hairlineBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("export_json_button"),
+                    ) { Text("Export JSON") }
+                }
             }
 
             SectionCard(
                 title = "Danger zone",
-                subtitle = "These cannot be undone",
+                subtitle = "Permanently wipe the local encrypted database",
             ) {
                 Button(
                     onClick = { showClearDialog = true },
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.dangerSurface,
+                        contentColor = colors.dangerContent,
+                    ),
+                    border = BorderStroke(1.dp, colors.dangerBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("delete_all_button"),
                 ) { Text("Delete all stored notifications") }
             }
 
@@ -345,7 +537,7 @@ fun SettingsScreen(
                 text = "Noticifai · AES-256-GCM encrypted SQLite database on this device.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 8.dp),
+                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
             )
         }
     }
@@ -385,15 +577,20 @@ fun SettingsScreen(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
+            shape = RoundedCornerShape(28.dp),
             title = { Text("Delete everything?") },
             text = {
                 Text("All ${settings.totalStored} stored notifications will be permanently removed.")
             },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel.deleteAll()
-                    showClearDialog = false
-                }) { Text("Delete") }
+                TextButton(
+                    onClick = {
+                        viewModel.deleteAll()
+                        showClearDialog = false
+                    },
+                ) {
+                    Text("Delete", color = colors.dangerContent)
+                }
             },
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) { Text("Cancel") }
@@ -402,31 +599,78 @@ fun SettingsScreen(
     }
 }
 
-/** A 30-minute stepper, which is finer-grained than a full time picker. */
+@Composable
+private fun PresetChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalNoticifaiColors.current
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        shape = CircleShape,
+        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = colors.limeTintSurface,
+            selectedLabelColor = colors.limeTintContent,
+            containerColor = colors.cardSurfaceElevated,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = colors.hairlineBorder,
+            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+        ),
+    )
+}
+
+/** A 30-minute stepper, styled with circular 48.dp controls and a bordered time pill. */
 @Composable
 private fun QuietWindowRow(
     label: String,
     minutes: Int,
     onChange: (Int) -> Unit,
 ) {
+    val colors = LocalNoticifaiColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { onChange((minutes - 30 + 1440) % 1440) }) {
-                Text("−", style = MaterialTheme.typography.titleLarge)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(colors.cardSurfaceElevated, CircleShape)
+                    .border(1.dp, colors.hairlineBorder, CircleShape)
+                    .clickable { onChange((minutes - 30 + 1440) % 1440) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("−", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
-            Text(
+            Pill(
                 text = "%02d:%02d".format(minutes / 60, minutes % 60),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 4.dp),
+                container = colors.limeTintSurface,
+                content = colors.limeTintContent,
+                borderColor = colors.hairlineBorder,
             )
-            IconButton(onClick = { onChange((minutes + 30) % 1440) }) {
-                Text("+", style = MaterialTheme.typography.titleLarge)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(colors.cardSurfaceElevated, CircleShape)
+                    .border(1.dp, colors.hairlineBorder, CircleShape)
+                    .clickable { onChange((minutes + 30) % 1440) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("+", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -444,9 +688,10 @@ private fun PinDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
         title = { Text(if (stage == 0) "Choose a PIN" else "Confirm your PIN") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = if (stage == 0) {
                         "Use 4 to 8 digits. It is stored as a salted hash, never as plain text."
@@ -461,6 +706,7 @@ private fun PinDialog(
                         val digits = value.filter(Char::isDigit).take(8)
                         if (stage == 0) first = digits else second = digits
                     },
+                    shape = RoundedCornerShape(16.dp),
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -530,9 +776,10 @@ private fun VerifyCurrentPinDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Enter your current PIN to confirm.",
                     style = MaterialTheme.typography.bodySmall,
@@ -545,6 +792,7 @@ private fun VerifyCurrentPinDialog(
                             wrongPin = false
                         }
                     },
+                    shape = RoundedCornerShape(16.dp),
                     enabled = cooldownSeconds == 0 && !checking,
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
