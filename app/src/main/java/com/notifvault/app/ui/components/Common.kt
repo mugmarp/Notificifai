@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -182,6 +183,7 @@ fun VaultSearchField(
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalNoticifaiColors.current
+    val keyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
     val borderColor = if (focused) MaterialTheme.colorScheme.primary else colors.hairlineBorder
 
@@ -230,7 +232,12 @@ fun VaultSearchField(
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            keyboard?.hide()
+                            onSearch?.invoke()
+                        },
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag(testTag)

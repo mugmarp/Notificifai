@@ -57,6 +57,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -200,11 +204,15 @@ fun SettingsScreen(
                             content = colors.limeTintContent,
                         )
                     }
-                    // steps = 0 avoids Material 3 Expressive's crowded 89 tick-dots on the track.
+                    // Keep continuous float while dragging so the thumb never stutters; snap on release.
                     Slider(
                         value = retention,
-                        onValueChange = { retention = it.roundToInt().toFloat() },
-                        onValueChangeFinished = { viewModel.setRetentionDays(retention.roundToInt()) },
+                        onValueChange = { retention = it },
+                        onValueChangeFinished = {
+                            val snapped = retention.roundToInt().coerceIn(0, 90)
+                            retention = snapped.toFloat()
+                            viewModel.setRetentionDays(snapped)
+                        },
                         valueRange = 0f..90f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
@@ -251,9 +259,10 @@ fun SettingsScreen(
                     }
                     Slider(
                         value = maxCap,
-                        onValueChange = { maxCap = (((it / 500f).roundToInt()) * 500).toFloat() },
+                        onValueChange = { maxCap = it },
                         onValueChangeFinished = {
                             val snapped = ((maxCap / 500f).roundToInt() * 500).coerceIn(0, 10_000)
+                            maxCap = snapped.toFloat()
                             viewModel.setMaxStored(snapped)
                         },
                         valueRange = 0f..10_000f,
@@ -650,6 +659,10 @@ private fun QuietWindowRow(
                     .clip(CircleShape)
                     .background(colors.cardSurfaceElevated, CircleShape)
                     .border(1.dp, colors.hairlineBorder, CircleShape)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Decrease $label time"
+                    }
                     .clickable { onChange((minutes - 30 + 1440) % 1440) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -667,6 +680,10 @@ private fun QuietWindowRow(
                     .clip(CircleShape)
                     .background(colors.cardSurfaceElevated, CircleShape)
                     .border(1.dp, colors.hairlineBorder, CircleShape)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Increase $label time"
+                    }
                     .clickable { onChange((minutes + 30) % 1440) },
                 contentAlignment = Alignment.Center,
             ) {

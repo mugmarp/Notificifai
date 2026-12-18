@@ -47,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,8 +89,7 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
     var category by remember { mutableStateOf(AppCategoryFilter.ALL) }
 
     val customCount = remember(rules, settings.hiddenPackages) {
-        val modifiedModes = rules.count { it.value != TrackMode.ALWAYS }
-        modifiedModes + settings.hiddenPackages.size
+        (rules.filterValues { it != TrackMode.ALWAYS }.keys + settings.hiddenPackages).size
     }
 
     val filtered = remember(apps, query, category, rules, settings.hiddenPackages) {
@@ -315,6 +316,7 @@ private fun AppRuleRow(
                     border = BorderStroke(1.dp, modeBorder),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .semantics { contentDescription = "Capture mode for ${app.label}: $modeLabel" }
                         .testTag("mode_pill_${app.packageName}"),
                 ) {
                     Row(
@@ -330,7 +332,7 @@ private fun AppRuleRow(
                         )
                         Icon(
                             imageVector = Icons.Filled.KeyboardArrowDown,
-                            contentDescription = "Change capture mode",
+                            contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -346,6 +348,7 @@ private fun AppRuleRow(
                         Triple(TrackMode.NEVER, "Never", "Do not store anything"),
                     ).forEach { (value, title, subtitle) ->
                         DropdownMenuItem(
+                            modifier = Modifier.testTag("mode_option_${app.packageName}_${value.name}"),
                             text = {
                                 Column {
                                     Text(title, fontWeight = FontWeight.Medium)

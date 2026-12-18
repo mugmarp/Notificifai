@@ -295,6 +295,7 @@ private fun Keypad(
                     .clip(CircleShape)
                     .background(colors.cardSurface)
                     .border(1.dp, colors.hairlineBorder, CircleShape)
+                    .semantics { role = Role.Button }
                     .clickable(onClick = onBackspace)
                     .testTag("pin_backspace_button"),
                 contentAlignment = Alignment.Center,

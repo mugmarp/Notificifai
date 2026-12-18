@@ -24,19 +24,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.notifvault.app.R
 
+// plus_jakarta_sans.ttf is a static 400-weight font; declaring only Normal lets
+// Compose synthesize SemiBold/Bold cleanly rather than clamping to 400.
 val PlusJakartaSansFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
 )
 
-val InterFontFamily = FontFamily(
-    Font(R.font.inter, FontWeight.Normal),
-    Font(R.font.inter, FontWeight.Medium),
-    Font(R.font.inter, FontWeight.SemiBold),
-    Font(R.font.inter, FontWeight.Bold),
-)
+// Android's native multi-weight sans-serif provides true 400/500/600/700 glyphs for dense copy.
+val BodyFontFamily = FontFamily.SansSerif
 
 @Immutable
 data class NoticifaiExtendedColors(
@@ -195,37 +190,37 @@ val NoticifaiTypography = Typography(
         lineHeight = 20.sp,
     ),
     bodyLarge = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 17.sp,
     ),
     labelLarge = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
@@ -254,8 +249,8 @@ fun NotificationVaultTheme(
             hairlineBorder = colorScheme.outlineVariant,
             electricLime = colorScheme.primaryContainer,
             onElectricLime = colorScheme.onPrimaryContainer,
-            limeTintSurface = colorScheme.primaryContainer.copy(alpha = 0.45f),
-            limeTintContent = colorScheme.primary,
+            limeTintSurface = colorScheme.primaryContainer,
+            limeTintContent = colorScheme.onPrimaryContainer,
             dangerSurface = colorScheme.errorContainer,
             dangerBorder = colorScheme.error.copy(alpha = 0.55f),
             dangerContent = colorScheme.error,

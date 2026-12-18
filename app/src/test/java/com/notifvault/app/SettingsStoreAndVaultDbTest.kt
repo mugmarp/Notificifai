@@ -89,6 +89,11 @@ class SettingsStoreAndVaultDbTest {
         }.timeInMillis
         assertTrue(settings.isQuietNow(lateNight))
         assertFalse(settings.isQuietNow(noon))
+
+        assertFalse(settings.useDynamicColor)
+        settings.useDynamicColor = true
+        assertTrue(settings.useDynamicColor)
+        settings.useDynamicColor = false
     }
 
     @Test

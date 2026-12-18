@@ -146,7 +146,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     // -------------------------------------------------------------- settings
 
-    private val _settingsState = MutableStateFlow(SettingsState())
+    private val _settingsState = MutableStateFlow(readSettings())
     val settingsState: StateFlow<SettingsState> = _settingsState.asStateFlow()
 
     init {
