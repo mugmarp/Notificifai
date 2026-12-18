@@ -77,7 +77,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val reloadLock = Mutex()
 
     init {
-        viewModelScope.launch { reloadFirstPage() }
+        viewModelScope.launch {
+            reloadFirstPage()
+            refreshTodayCount()
+        }
         viewModelScope.launch {
             // The capture service bumps the revision on every write. Re-read the
             // span already on screen rather than resetting to page one, so an
@@ -87,6 +90,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 reloadLock.withLock { reloadLoadedSpan() }
                 val count = withContext(Dispatchers.IO) { db.countAll() }
                 _settingsState.value = _settingsState.value.copy(totalStored = count)
+                refreshTodayCount()
             }
         }
         viewModelScope.launch {
@@ -103,6 +107,22 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val _matchCount = MutableStateFlow(0)
     /** Total matching the current filter, ignoring what has been paged in. */
     val matchCount: StateFlow<Int> = _matchCount.asStateFlow()
+
+    private val _todayCount = MutableStateFlow(0)
+    /** Notifications captured since local midnight (excluding hidden apps). */
+    val todayCount: StateFlow<Int> = _todayCount.asStateFlow()
+
+    private suspend fun refreshTodayCount() {
+        val now = System.currentTimeMillis()
+        val startOfToday = java.time.LocalDate.now()
+            .atStartOfDay(java.time.ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        val excluded = settings.hiddenPackages
+        _todayCount.value = withContext(Dispatchers.IO) {
+            db.countBetween(startOfToday, now, excluded)
+        }
+    }
 
     /**
      * Reads the whole loaded span plus one probe row and computes the total
@@ -182,6 +202,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         if (_filter.value.excludedPackages != snap.hiddenPackages) {
             _filter.value = _filter.value.copy(excludedPackages = snap.hiddenPackages)
         }
+        refreshTodayCount()
     }
 
     fun refreshSettings() {
