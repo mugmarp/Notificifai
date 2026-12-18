@@ -326,7 +326,19 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                     AppRulesScreen(viewModel = viewModel)
                 }
                 composable(Tab.Insights.route) {
-                    AnalyticsScreen(viewModel = viewModel)
+                    AnalyticsScreen(
+                        viewModel = viewModel,
+                        onOpenFlagged = {
+                            viewModel.showFlaggedOnly()
+                            navController.navigate(Tab.History.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                    )
                 }
                 composable(Tab.Settings.route) {
                     SettingsScreen(

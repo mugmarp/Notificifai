@@ -369,6 +369,11 @@ class VaultDb private constructor(
         if (targetKind != null && NotificationClassifier.classify(record) != targetKind) {
             return false
         }
+        if (filter.onlyFlagged &&
+            !NotificationClassifier.assessRisk(record, filter.trustedSenders).isFlagged
+        ) {
+            return false
+        }
         return true
     }
 
@@ -378,7 +383,9 @@ class VaultDb private constructor(
         offset: Int = 0,
     ): List<NotificationRecord> {
         val (where, whereArgs) = buildNonTextWhere(filter)
-        val needsDecryptFilter = filter.text.trim().isNotEmpty() || filter.signalKind != null
+        val needsDecryptFilter = filter.text.trim().isNotEmpty() ||
+            filter.signalKind != null ||
+            filter.onlyFlagged
 
         if (!needsDecryptFilter) {
             val sql = buildString {
@@ -424,7 +431,9 @@ class VaultDb private constructor(
         offset: Int = 0,
     ): Pair<List<NotificationRecord>, Int> {
         val (where, whereArgs) = buildNonTextWhere(filter)
-        val needsDecryptFilter = filter.text.trim().isNotEmpty() || filter.signalKind != null
+        val needsDecryptFilter = filter.text.trim().isNotEmpty() ||
+            filter.signalKind != null ||
+            filter.onlyFlagged
         if (!needsDecryptFilter) {
             return query(filter, limit, offset) to countMatching(filter)
         }
@@ -453,7 +462,9 @@ class VaultDb private constructor(
     /** How many rows a filter matches. Uses SQL COUNT when no text/signal search is active. */
     fun countMatching(filter: HistoryFilter): Int {
         val (where, args) = buildNonTextWhere(filter)
-        val needsDecryptFilter = filter.text.trim().isNotEmpty() || filter.signalKind != null
+        val needsDecryptFilter = filter.text.trim().isNotEmpty() ||
+            filter.signalKind != null ||
+            filter.onlyFlagged
         if (!needsDecryptFilter) {
             val sql = buildString {
                 append("SELECT COUNT(*) FROM $TABLE")
@@ -599,7 +610,9 @@ class VaultDb private constructor(
     /** Every record matching [filter], oldest first - used by the exporters. */
     fun exportMatching(filter: HistoryFilter): List<NotificationRecord> {
         val (where, args) = buildNonTextWhere(filter)
-        val needsDecryptFilter = filter.text.trim().isNotEmpty() || filter.signalKind != null
+        val needsDecryptFilter = filter.text.trim().isNotEmpty() ||
+            filter.signalKind != null ||
+            filter.onlyFlagged
         val sql = buildString {
             append("SELECT * FROM $TABLE")
             if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))

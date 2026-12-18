@@ -104,6 +104,13 @@ fun HistoryScreen(
         }
     }
 
+    LaunchedEffect(filter.onlyFlagged) {
+        if (filter.onlyFlagged && filter.text.isEmpty()) {
+            searchText = ""
+            activeDateLabel = null
+        }
+    }
+
     LaunchedEffect(listState, hasMore) {
         if (!hasMore) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
@@ -256,6 +263,7 @@ fun HistoryScreen(
                 onToggleSecurity = { viewModel.toggleSignalFilter(SignalKind.SECURITY) },
                 onToggleMessages = { viewModel.toggleSignalFilter(SignalKind.MESSAGE) },
                 onTogglePromos = { viewModel.toggleSignalFilter(SignalKind.PROMO) },
+                onToggleFlagged = { viewModel.setOnlyFlagged(!filter.onlyFlagged) },
                 onToggleHideQuiet = { viewModel.setHideQuietHours(!filter.hideQuietHours) },
                 onOpenApps = { showAppFilter = true },
                 onOpenDates = { showDateFilter = true },
@@ -334,6 +342,7 @@ fun HistoryScreen(
                         }
                         NotificationRow(
                             record = record,
+                            trustedSenders = settings.trustedSenders,
                             onClick = { detail = record },
                             onToggleStar = { viewModel.toggleStar(record) },
                         )
@@ -406,6 +415,7 @@ fun HistoryScreen(
     detail?.let { record ->
         DetailSheet(
             record = record,
+            trustedSenders = settings.trustedSenders,
             onDismiss = { detail = null },
             onToggleStar = {
                 viewModel.toggleStar(record)
@@ -423,6 +433,14 @@ fun HistoryScreen(
             onDelete = {
                 viewModel.delete(record)
                 detail = null
+            },
+            onTrustSender = {
+                viewModel.trustSender(record)
+                Toast.makeText(context, "Added to safe senders", Toast.LENGTH_SHORT).show()
+            },
+            onUntrustSender = {
+                viewModel.untrustSender(record)
+                Toast.makeText(context, "Removed from safe senders", Toast.LENGTH_SHORT).show()
             },
         )
     }

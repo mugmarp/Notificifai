@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -60,6 +62,7 @@ import com.notifvault.app.ui.components.Pill
 import com.notifvault.app.ui.components.TimeFormat
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import com.notifvault.app.util.NotificationClassifier
+import com.notifvault.app.util.ScamRisk
 
 private const val SHEET_DAY_MS = 24 * 60 * 60 * 1000L
 
@@ -303,11 +306,14 @@ internal fun ConfirmClearAllSheet(
 @Composable
 internal fun DetailSheet(
     record: NotificationRecord,
+    trustedSenders: Set<String> = emptySet(),
     onDismiss: () -> Unit,
     onToggleStar: () -> Unit,
     onToggleRead: () -> Unit,
     onOpenApp: () -> Unit,
     onDelete: () -> Unit,
+    onTrustSender: () -> Unit,
+    onUntrustSender: () -> Unit,
 ) {
     val context = LocalContext.current
     val colors = LocalNoticifaiColors.current
@@ -316,6 +322,15 @@ internal fun DetailSheet(
     }
     val otp = remember(record.id, record.title, record.body) {
         NotificationClassifier.extractOtp(record)
+    }
+    val scamAssessment = remember(
+        record.id,
+        record.title,
+        record.body,
+        record.subText,
+        trustedSenders,
+    ) {
+        NotificationClassifier.assessRisk(record, trustedSenders)
     }
 
     ModalBottomSheet(
@@ -363,6 +378,122 @@ internal fun DetailSheet(
                     content = colors.limeTintContent,
                     borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                 )
+            }
+
+            if (scamAssessment.isFlagged) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("scam_warning_card"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.dangerSurface,
+                    border = BorderStroke(1.dp, colors.dangerBorder),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.WarningAmber,
+                                contentDescription = null,
+                                tint = colors.dangerContent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = if (scamAssessment.risk == ScamRisk.HIGH) {
+                                    "Scam Guard · High risk"
+                                } else {
+                                    "Scam Guard · Suspicious alert"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.dangerContent,
+                            )
+                        }
+                        scamAssessment.reasons.forEach { reason ->
+                            Text(
+                                text = "• $reason",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        if (scamAssessment.detectedUrls.isNotEmpty()) {
+                            Text(
+                                text = "Link: ${scamAssessment.detectedUrls.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.dangerContent,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val hasActor = !(record.sender ?: record.conversationTitle).isNullOrBlank()
+                        OutlinedButton(
+                            onClick = onTrustSender,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.dangerBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = colors.dangerContent,
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("trust_sender_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .size(16.dp),
+                            )
+                            Text(if (hasActor) "Trust this sender" else "Trust this app")
+                        }
+                    }
+                }
+            } else if (scamAssessment.isTrusted && scamAssessment.reasons.isNotEmpty()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("trusted_sender_banner"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.limeTintSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = colors.limeTintContent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Sender on your safe list",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.limeTintContent,
+                            )
+                        }
+                        TextButton(
+                            onClick = onUntrustSender,
+                            modifier = Modifier.testTag("untrust_sender_button"),
+                        ) {
+                            Text("Re-check")
+                        }
+                    }
+                }
             }
 
             // Message content surface

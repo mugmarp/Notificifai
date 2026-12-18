@@ -73,10 +73,13 @@ data class HistoryFilter(
     val onlyStarred: Boolean = false,
     val hideQuietHours: Boolean = false,
     val signalKind: com.notifvault.app.util.SignalKind? = null,
+    val onlyFlagged: Boolean = false,
+    val trustedSenders: Set<String> = emptySet(),
 ) {
     val isActive: Boolean
         get() = text.isNotBlank() || packages.isNotEmpty() || from != null ||
-            to != null || onlyUnread || onlyStarred || hideQuietHours || signalKind != null
+            to != null || onlyUnread || onlyStarred || hideQuietHours ||
+            signalKind != null || onlyFlagged
 }
 
 /** A row in the "which apps notify me the most" report. */

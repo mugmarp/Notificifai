@@ -36,6 +36,7 @@ class SettingsStoreAndVaultDbTest {
         settings = SettingsStore.get(context)
         settings.ignoreKeywords = emptySet()
         settings.hiddenPackages = emptySet()
+        settings.trustedSenders = emptySet()
         settings.quietHoursEnabled = false
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         crypto = VaultCrypto { key }
@@ -94,6 +95,10 @@ class SettingsStoreAndVaultDbTest {
         settings.useDynamicColor = true
         assertTrue(settings.useDynamicColor)
         settings.useDynamicColor = false
+
+        settings.trustedSenders = setOf("com.example|bank")
+        assertEquals(setOf("com.example|bank"), settings.trustedSenders)
+        settings.trustedSenders = emptySet()
     }
 
     @Test
@@ -214,5 +219,21 @@ class SettingsStoreAndVaultDbTest {
         assertTrue(settings.lockoutUntilMillis > now)
         settings.lockFailedAttempts = 0
         settings.lockoutUntilMillis = 0L
+
+        val scamRec = record(
+            key = "scam-1",
+            pkg = "com.sms",
+            title = "Account suspended",
+            body = "Verify within 24 hours at http://198.51.100.2/login",
+            sender = "+15550199",
+            postedAt = now,
+        )
+        db.saveSync(scamRec)
+        val flagged = db.query(HistoryFilter(onlyFlagged = true))
+        assertEquals(listOf("scam-1"), flagged.map { it.key })
+
+        val trustKey = com.notifvault.app.util.NotificationClassifier.trustKeyFor(scamRec)
+        val afterTrust = db.query(HistoryFilter(onlyFlagged = true, trustedSenders = setOf(trustKey)))
+        assertTrue(afterTrust.isEmpty())
     }
 }

@@ -80,6 +80,11 @@ class SettingsStore private constructor(context: Context) {
         get() = prefs.getStringSet(KEY_HIDDEN_PACKAGES, emptySet())?.toSet().orEmpty()
         set(value) = prefs.edit().putStringSet(KEY_HIDDEN_PACKAGES, value).apply()
 
+    /** Sender/app keys manually marked safe by the user for offline Scam Guard. */
+    var trustedSenders: Set<String>
+        get() = prefs.getStringSet(KEY_TRUSTED_SENDERS, emptySet())?.toSet().orEmpty()
+        set(value) = prefs.edit().putStringSet(KEY_TRUSTED_SENDERS, value).apply()
+
     // ---------------------------------------------------------- quiet hours
 
     /**
@@ -168,6 +173,7 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_RULES = "app_rules"
         private const val KEY_IGNORE_KEYWORDS = "ignore_keywords"
         private const val KEY_HIDDEN_PACKAGES = "hidden_packages"
+        private const val KEY_TRUSTED_SENDERS = "trusted_senders"
         private const val KEY_QUIET_ENABLED = "quiet_enabled"
         private const val KEY_QUIET_START = "quiet_start"
         private const val KEY_QUIET_END = "quiet_end"

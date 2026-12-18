@@ -3,6 +3,7 @@ package com.notifvault.app
 import android.app.Notification
 import com.notifvault.app.data.NotificationRecord
 import com.notifvault.app.util.NotificationClassifier
+import com.notifvault.app.util.ScamRisk
 import com.notifvault.app.util.SignalKind
 import com.notifvault.app.util.VaultCrypto
 import org.junit.Assert.assertEquals
@@ -70,5 +71,46 @@ class VaultCryptoAndClassifierTest {
         assertEquals(SignalKind.MESSAGE, NotificationClassifier.classify(msgRec))
         assertEquals(SignalKind.PROMO, NotificationClassifier.classify(promoRec))
         assertEquals(SignalKind.GENERAL, NotificationClassifier.classify(yearRec))
+    }
+
+    @Test
+    fun `scam guard flags phishing links and urgency without false positives on normal alerts`() {
+        val phishing = record(
+            title = "Account suspended",
+            body = "Verify within 24 hours at http://paypal-verify.xyz/login",
+            sender = "+15550199",
+        )
+        val shortener = record(
+            title = "Parcel held",
+            body = "Pay customs fee here: https://bit.ly/parcel-fee",
+            sender = "Delivery",
+        )
+        val normalOtp = record(
+            title = "Your Bank",
+            body = "Your verification code is 482910. Do not share this code.",
+        )
+        val bilingualChat = record(
+            title = "Telegram",
+            body = "Привет! Check https://developer.android.com later",
+            sender = "Alex",
+        )
+
+        val phishingAssessment = NotificationClassifier.assessRisk(phishing)
+        assertEquals(ScamRisk.HIGH, phishingAssessment.risk)
+        assertTrue(phishingAssessment.isFlagged)
+        assertTrue(phishingAssessment.reasons.isNotEmpty())
+        assertEquals(listOf("http://paypal-verify.xyz/login"), phishingAssessment.detectedUrls)
+
+        val shortenerAssessment = NotificationClassifier.assessRisk(shortener)
+        assertTrue(shortenerAssessment.isFlagged)
+
+        // Trusting the sender suppresses isFlagged while retaining reasons for UI transparency
+        val trustedKey = NotificationClassifier.trustKeyFor(phishing)
+        val trustedAssessment = NotificationClassifier.assessRisk(phishing, setOf(trustedKey))
+        assertTrue(trustedAssessment.isTrusted)
+        assertFalse(trustedAssessment.isFlagged)
+
+        assertFalse(NotificationClassifier.assessRisk(normalOtp).isFlagged)
+        assertFalse(NotificationClassifier.assessRisk(bilingualChat).isFlagged)
     }
 }

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -72,6 +73,7 @@ internal fun FilterChipRow(
     onToggleSecurity: () -> Unit,
     onToggleMessages: () -> Unit,
     onTogglePromos: () -> Unit,
+    onToggleFlagged: () -> Unit,
     onToggleHideQuiet: () -> Unit,
     onOpenApps: () -> Unit,
     onOpenDates: () -> Unit,
@@ -113,6 +115,13 @@ internal fun FilterChipRow(
             icon = Icons.Filled.Campaign,
             onClick = onTogglePromos,
             testTag = "filter_promos",
+        )
+        HistoryPillChip(
+            selected = filter.onlyFlagged,
+            label = "Flagged",
+            icon = Icons.Filled.WarningAmber,
+            onClick = onToggleFlagged,
+            testTag = "filter_flagged",
         )
         HistoryPillChip(
             selected = filter.onlyUnread,
@@ -218,6 +227,7 @@ private fun HistoryPillChip(
 @Composable
 internal fun NotificationRow(
     record: NotificationRecord,
+    trustedSenders: Set<String> = emptySet(),
     onClick: () -> Unit,
     onToggleStar: () -> Unit,
 ) {
@@ -225,6 +235,15 @@ internal fun NotificationRow(
     val context = LocalContext.current
     val otp = remember(record.id, record.title, record.body) {
         NotificationClassifier.extractOtp(record)
+    }
+    val scamAssessment = remember(
+        record.id,
+        record.title,
+        record.body,
+        record.subText,
+        trustedSenders,
+    ) {
+        NotificationClassifier.assessRisk(record, trustedSenders)
     }
 
     Card(
@@ -238,10 +257,10 @@ internal fun NotificationRow(
         ),
         border = BorderStroke(
             width = 1.dp,
-            color = if (record.isRead) {
-                colors.hairlineBorder
-            } else {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            color = when {
+                scamAssessment.isFlagged -> colors.dangerBorder
+                !record.isRead -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                else -> colors.hairlineBorder
             },
         ),
     ) {
@@ -374,6 +393,16 @@ internal fun NotificationRow(
                                     )
                                 }
                             }
+                        }
+
+                        if (scamAssessment.isFlagged) {
+                            Pill(
+                                text = "Scam risk",
+                                container = colors.dangerSurface,
+                                content = colors.dangerContent,
+                                borderColor = colors.dangerBorder,
+                                modifier = Modifier.testTag("scam_badge_${record.id}"),
+                            )
                         }
 
                         if (record.appLabel != (record.sender ?: record.conversationTitle)) {

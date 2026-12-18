@@ -40,6 +40,7 @@ data class SettingsState(
     val quietEndMinutes: Int = 7 * 60,
     val ignoreKeywords: Set<String> = emptySet(),
     val hiddenPackages: Set<String> = emptySet(),
+    val trustedSenders: Set<String> = emptySet(),
     val appLockEnabled: Boolean = false,
     val biometricUnlockEnabled: Boolean = false,
     val hasPin: Boolean = false,
@@ -56,7 +57,12 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- filter
 
-    private val _filter = MutableStateFlow(HistoryFilter(excludedPackages = settings.hiddenPackages))
+    private val _filter = MutableStateFlow(
+        HistoryFilter(
+            excludedPackages = settings.hiddenPackages,
+            trustedSenders = settings.trustedSenders,
+        ),
+    )
     val filter: StateFlow<HistoryFilter> = _filter.asStateFlow()
 
     // --------------------------------------------------------------- paging
@@ -186,6 +192,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         quietEndMinutes = settings.quietEndMinutes,
         ignoreKeywords = settings.ignoreKeywords,
         hiddenPackages = settings.hiddenPackages,
+        trustedSenders = settings.trustedSenders,
         appLockEnabled = settings.appLockEnabled,
         biometricUnlockEnabled = settings.biometricUnlockEnabled,
         hasPin = settings.pinHash.isNotEmpty(),
@@ -199,8 +206,14 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         val count = withContext(Dispatchers.IO) { db.countAll() }
         val snap = readSettings().copy(totalStored = count)
         _settingsState.value = snap
-        if (_filter.value.excludedPackages != snap.hiddenPackages) {
-            _filter.value = _filter.value.copy(excludedPackages = snap.hiddenPackages)
+        val currentFilter = _filter.value
+        if (currentFilter.excludedPackages != snap.hiddenPackages ||
+            currentFilter.trustedSenders != snap.trustedSenders
+        ) {
+            _filter.value = currentFilter.copy(
+                excludedPackages = snap.hiddenPackages,
+                trustedSenders = snap.trustedSenders,
+            )
         }
         refreshTodayCount()
     }
@@ -220,47 +233,61 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         analyticsJob = viewModelScope.launch {
             val now = System.currentTimeMillis()
             val since = now - days * 24L * 60L * 60L * 1000L
-            val excluded = settings.hiddenPackages
-            _analytics.value = withContext(Dispatchers.IO) {
-                val rawDaily = db.dailyCounts(since, now, excluded).toMap()
-                val zone = java.time.ZoneId.systemDefault()
-                val endDate = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-                val startDate = endDate.minusDays((days - 1).coerceAtLeast(0).toLong())
-                val filledDaily = buildList {
-                    var cursor = startDate
-                    while (!cursor.isAfter(endDate)) {
-                        val key = cursor.toString()
-                        add(key to (rawDaily[key] ?: 0))
-                        cursor = cursor.plusDays(1)
+                val excluded = settings.hiddenPackages
+                val trusted = settings.trustedSenders
+                _analytics.value = withContext(Dispatchers.IO) {
+                    val rawDaily = db.dailyCounts(since, now, excluded).toMap()
+                    val zone = java.time.ZoneId.systemDefault()
+                    val endDate = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+                    val startDate = endDate.minusDays((days - 1).coerceAtLeast(0).toLong())
+                    val filledDaily = buildList {
+                        var cursor = startDate
+                        while (!cursor.isAfter(endDate)) {
+                            val key = cursor.toString()
+                            add(key to (rawDaily[key] ?: 0))
+                            cursor = cursor.plusDays(1)
+                        }
                     }
+                    val windowRecords = db.exportMatching(
+                        HistoryFilter(
+                            excludedPackages = excluded,
+                            from = since,
+                            to = now,
+                        ),
+                    )
+                    val signalMap = SignalKind.entries.associateWith { 0 }.toMutableMap()
+                    val weekdayCounts = mutableMapOf<java.time.DayOfWeek, Int>()
+                    var quiet = 0
+                    var flagged = 0
+                    windowRecords.forEach { rec ->
+                        val kind = NotificationClassifier.classify(rec)
+                        signalMap[kind] = (signalMap[kind] ?: 0) + 1
+                        if (rec.duringQuietHours) quiet++
+                        if (NotificationClassifier.assessRisk(rec, trusted).isFlagged) flagged++
+                        val dow = java.time.Instant.ofEpochMilli(rec.postedAt).atZone(zone).dayOfWeek
+                        weekdayCounts[dow] = (weekdayCounts[dow] ?: 0) + 1
+                    }
+                    val topWeekday = weekdayCounts.maxByOrNull { it.value }
+                    val busiestWeekday = topWeekday?.key?.getDisplayName(
+                        java.time.format.TextStyle.SHORT,
+                        java.util.Locale.getDefault(),
+                    )
+                    AnalyticsState(
+                        windowDays = days,
+                        topApps = db.topApps(since, excludedPackages = excluded),
+                        activeAppCount = db.distinctAppCount(since, excluded),
+                        hourly = db.hourlyHistogram(since, excluded),
+                        daily = filledDaily,
+                        totalInWindow = windowRecords.size,
+                        signalCounts = signalMap,
+                        quietCount = quiet,
+                        flaggedCount = flagged,
+                        busiestWeekday = busiestWeekday,
+                        busiestWeekdayCount = topWeekday?.value ?: 0,
+                    )
                 }
-                val windowRecords = db.exportMatching(
-                    HistoryFilter(
-                        excludedPackages = excluded,
-                        from = since,
-                        to = now,
-                    ),
-                )
-                val signalMap = SignalKind.entries.associateWith { 0 }.toMutableMap()
-                var quiet = 0
-                windowRecords.forEach { rec ->
-                    val kind = NotificationClassifier.classify(rec)
-                    signalMap[kind] = (signalMap[kind] ?: 0) + 1
-                    if (rec.duringQuietHours) quiet++
-                }
-                AnalyticsState(
-                    windowDays = days,
-                    topApps = db.topApps(since, excludedPackages = excluded),
-                    activeAppCount = db.distinctAppCount(since, excluded),
-                    hourly = db.hourlyHistogram(since, excluded),
-                    daily = filledDaily,
-                    totalInWindow = windowRecords.size,
-                    signalCounts = signalMap,
-                    quietCount = quiet,
-                )
             }
         }
-    }
 
     // ---------------------------------------------------------------- filter
 
@@ -302,8 +329,23 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _filter.value = _filter.value.copy(signalKind = if (current == kind) null else kind)
     }
 
+    fun setOnlyFlagged(value: Boolean) {
+        _filter.value = _filter.value.copy(onlyFlagged = value)
+    }
+
+    fun showFlaggedOnly() {
+        _filter.value = HistoryFilter(
+            excludedPackages = settings.hiddenPackages,
+            trustedSenders = settings.trustedSenders,
+            onlyFlagged = true,
+        )
+    }
+
     fun clearFilter() {
-        _filter.value = HistoryFilter(excludedPackages = settings.hiddenPackages)
+        _filter.value = HistoryFilter(
+            excludedPackages = settings.hiddenPackages,
+            trustedSenders = settings.trustedSenders,
+        )
     }
 
     // ----------------------------------------------------------------- record
@@ -371,6 +413,17 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         val next = if (pkg in current) current - pkg else current + pkg
         settings.hiddenPackages = next
         _filter.value = _filter.value.copy(excludedPackages = next)
+    }
+
+    fun trustSender(record: NotificationRecord) = update {
+        val key = NotificationClassifier.trustKeyFor(record)
+        settings.trustedSenders = settings.trustedSenders + key
+    }
+
+    fun untrustSender(record: NotificationRecord) = update {
+        val key = NotificationClassifier.trustKeyFor(record)
+        val appKey = "${record.packageName}|*"
+        settings.trustedSenders = settings.trustedSenders - key - appKey
     }
 
     fun setAppLockEnabled(value: Boolean) = update { settings.appLockEnabled = value }
@@ -489,6 +542,9 @@ data class AnalyticsState(
     val totalInWindow: Int = 0,
     val signalCounts: Map<SignalKind, Int> = emptyMap(),
     val quietCount: Int = 0,
+    val flaggedCount: Int = 0,
+    val busiestWeekday: String? = null,
+    val busiestWeekdayCount: Int = 0,
 ) {
     // IntArray gives no structural equality, so compare contents for the
     // Compose recomposition check.
@@ -502,7 +558,10 @@ data class AnalyticsState(
             daily == other.daily &&
             totalInWindow == other.totalInWindow &&
             signalCounts == other.signalCounts &&
-            quietCount == other.quietCount
+            quietCount == other.quietCount &&
+            flaggedCount == other.flaggedCount &&
+            busiestWeekday == other.busiestWeekday &&
+            busiestWeekdayCount == other.busiestWeekdayCount
     }
 
     override fun hashCode(): Int {
@@ -514,6 +573,9 @@ data class AnalyticsState(
         result = 31 * result + totalInWindow
         result = 31 * result + signalCounts.hashCode()
         result = 31 * result + quietCount
+        result = 31 * result + flaggedCount
+        result = 31 * result + (busiestWeekday?.hashCode() ?: 0)
+        result = 31 * result + busiestWeekdayCount
         return result
     }
 }
