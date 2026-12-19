@@ -4,13 +4,13 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -85,6 +87,7 @@ import kotlin.math.abs
 internal fun FilterChipRow(
     filter: HistoryFilter,
     activeDateLabel: String?,
+    listState: LazyListState = rememberLazyListState(),
     onClearAll: () -> Unit,
     onToggleUnread: () -> Unit,
     onToggleStarred: () -> Unit,
@@ -98,114 +101,133 @@ internal fun FilterChipRow(
     onOpenDates: () -> Unit,
 ) {
     val colors = LocalNoticifaiColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(vertical = 4.dp),
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(modifier = Modifier.width(6.dp))
-
-        HistoryPillChip(
-            selected = !filter.isActive,
-            label = "All",
-            onClick = onClearAll,
-            testTag = "filter_all",
-        )
-        HistoryPillChip(
-            selected = filter.signalKind == SignalKind.MESSAGE,
-            label = "Messages",
-            icon = Icons.AutoMirrored.Filled.Chat,
-            onClick = onToggleMessages,
-            testTag = "filter_messages",
-        )
-        HistoryPillChip(
-            selected = filter.signalKind == SignalKind.SECURITY,
-            label = "OTP",
-            icon = Icons.Filled.Lock,
-            onClick = onToggleSecurity,
-            testTag = "filter_otp",
-        )
-        HistoryPillChip(
-            selected = filter.onlyFlagged,
-            label = "Flagged",
-            icon = Icons.Filled.WarningAmber,
-            onClick = onToggleFlagged,
-            testTag = "filter_flagged",
-        )
-        HistoryPillChip(
-            selected = filter.onlyRevoked,
-            label = "Recovered",
-            icon = Icons.Filled.RestoreFromTrash,
-            onClick = onToggleRevoked,
-            testTag = "filter_revoked",
-        )
-        HistoryPillChip(
-            selected = filter.signalKind == SignalKind.PROMO,
-            label = "Promos",
-            icon = Icons.Filled.Campaign,
-            onClick = onTogglePromos,
-            testTag = "filter_promos",
-        )
-        HistoryPillChip(
-            selected = filter.onlyUnread,
-            label = "Unread",
-            icon = Icons.Filled.DoneAll,
-            onClick = onToggleUnread,
-            testTag = "filter_unread",
-        )
-        HistoryPillChip(
-            selected = filter.onlyStarred,
-            label = "Starred",
-            icon = Icons.Filled.Star,
-            onClick = onToggleStarred,
-            testTag = "filter_starred",
-        )
-        HistoryPillChip(
-            selected = filter.hideQuietHours,
-            label = "Hide quiet",
-            icon = Icons.Filled.NightsStay,
-            onClick = onToggleHideQuiet,
-            testTag = "filter_hide_quiet",
-        )
-        HistoryPillChip(
-            selected = filter.packages.isNotEmpty(),
-            label = if (filter.packages.isEmpty()) "Apps" else "Apps (${filter.packages.size})",
-            icon = Icons.Filled.Apps,
-            onClick = onOpenApps,
-            testTag = "filter_apps",
-        )
-        HistoryPillChip(
-            selected = filter.from != null,
-            label = if (filter.from != null) activeDateLabel ?: "Date set" else "Date",
-            icon = Icons.Filled.DateRange,
-            onClick = onOpenDates,
-            testTag = "filter_date",
-        )
-        if (filter.isActive) {
-            FilterChip(
-                selected = false,
+        item(key = "all") {
+            HistoryPillChip(
+                selected = !filter.isActive,
+                label = "All",
                 onClick = onClearAll,
-                shape = CircleShape,
-                label = { Text("Clear") },
-                leadingIcon = { Icon(Icons.Filled.Close, null, Modifier.size(16.dp)) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = colors.dangerSurface,
-                    labelColor = colors.dangerContent,
-                    iconColor = colors.dangerContent,
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = false,
-                    borderColor = colors.dangerBorder,
-                ),
-                modifier = Modifier.testTag("filter_clear"),
+                testTag = "filter_all",
             )
         }
-
-        Spacer(modifier = Modifier.width(6.dp))
+        item(key = "messages") {
+            HistoryPillChip(
+                selected = filter.signalKind == SignalKind.MESSAGE,
+                label = "Messages",
+                icon = Icons.AutoMirrored.Filled.Chat,
+                onClick = onToggleMessages,
+                testTag = "filter_messages",
+            )
+        }
+        item(key = "otp") {
+            HistoryPillChip(
+                selected = filter.signalKind == SignalKind.SECURITY,
+                label = "OTP",
+                icon = Icons.Filled.Lock,
+                onClick = onToggleSecurity,
+                testTag = "filter_otp",
+            )
+        }
+        item(key = "flagged") {
+            HistoryPillChip(
+                selected = filter.onlyFlagged,
+                label = "Flagged",
+                icon = Icons.Filled.WarningAmber,
+                onClick = onToggleFlagged,
+                testTag = "filter_flagged",
+            )
+        }
+        item(key = "revoked") {
+            HistoryPillChip(
+                selected = filter.onlyRevoked,
+                label = "Recovered",
+                icon = Icons.Filled.RestoreFromTrash,
+                onClick = onToggleRevoked,
+                testTag = "filter_revoked",
+            )
+        }
+        item(key = "promos") {
+            HistoryPillChip(
+                selected = filter.signalKind == SignalKind.PROMO,
+                label = "Promos",
+                icon = Icons.Filled.Campaign,
+                onClick = onTogglePromos,
+                testTag = "filter_promos",
+            )
+        }
+        item(key = "unread") {
+            HistoryPillChip(
+                selected = filter.onlyUnread,
+                label = "Unread",
+                icon = Icons.Filled.DoneAll,
+                onClick = onToggleUnread,
+                testTag = "filter_unread",
+            )
+        }
+        item(key = "starred") {
+            HistoryPillChip(
+                selected = filter.onlyStarred,
+                label = "Starred",
+                icon = Icons.Filled.Star,
+                onClick = onToggleStarred,
+                testTag = "filter_starred",
+            )
+        }
+        item(key = "hide_quiet") {
+            HistoryPillChip(
+                selected = filter.hideQuietHours,
+                label = "Hide quiet",
+                icon = Icons.Filled.NightsStay,
+                onClick = onToggleHideQuiet,
+                testTag = "filter_hide_quiet",
+            )
+        }
+        item(key = "apps") {
+            HistoryPillChip(
+                selected = filter.packages.isNotEmpty(),
+                label = if (filter.packages.isEmpty()) "Apps" else "Apps (${filter.packages.size})",
+                icon = Icons.Filled.Apps,
+                onClick = onOpenApps,
+                testTag = "filter_apps",
+            )
+        }
+        item(key = "date") {
+            HistoryPillChip(
+                selected = filter.from != null,
+                label = if (filter.from != null) activeDateLabel ?: "Date set" else "Date",
+                icon = Icons.Filled.DateRange,
+                onClick = onOpenDates,
+                testTag = "filter_date",
+            )
+        }
+        if (filter.isActive) {
+            item(key = "clear") {
+                FilterChip(
+                    selected = false,
+                    onClick = onClearAll,
+                    shape = CircleShape,
+                    label = { Text("Clear") },
+                    leadingIcon = { Icon(Icons.Filled.Close, null, Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colors.dangerSurface,
+                        labelColor = colors.dangerContent,
+                        iconColor = colors.dangerContent,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = false,
+                        borderColor = colors.dangerBorder,
+                    ),
+                    modifier = Modifier.testTag("filter_clear"),
+                )
+            }
+        }
     }
 }
 

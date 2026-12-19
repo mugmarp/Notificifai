@@ -54,19 +54,35 @@ class NotificationCaptureService : NotificationListenerService() {
      * (e.g. unchanged refreshes) are suppressed without dropping real updates
      * that arrive under the same key.
      */
-    private val seenContent = object : LinkedHashMap<String, Int>(256, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean =
+    private val seenContent = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
             size > 1000
     }
     private val seenLock = Any()
 
+    private fun fnvMix(hash: Long, value: String?): Long {
+        var h = hash
+        val s = value.orEmpty()
+        h = (h xor s.length.toLong()) * FNV_PRIME
+        for (i in s.indices) {
+            h = (h xor s[i].code.toLong()) * FNV_PRIME
+        }
+        return (h xor 0xFFL) * FNV_PRIME
+    }
+
+    private fun fingerprintOf(record: NotificationRecord): Long {
+        var h = FNV_OFFSET_BASIS
+        h = fnvMix(h, record.title)
+        h = fnvMix(h, record.body)
+        h = fnvMix(h, record.subText)
+        h = fnvMix(h, record.sender)
+        h = fnvMix(h, record.conversationTitle)
+        h = fnvMix(h, record.actions)
+        return h
+    }
+
     private fun markSeenIfNewOrChanged(key: String, record: NotificationRecord, seed: Boolean): Boolean {
-        var hash = record.title.hashCode()
-        hash = 31 * hash + record.body.hashCode()
-        hash = 31 * hash + (record.subText?.hashCode() ?: 0)
-        hash = 31 * hash + (record.sender?.hashCode() ?: 0)
-        hash = 31 * hash + (record.conversationTitle?.hashCode() ?: 0)
-        hash = 31 * hash + record.actions.hashCode()
+        val hash = fingerprintOf(record)
         synchronized(seenLock) {
             val previous = seenContent[key]
             seenContent[key] = hash
@@ -313,5 +329,10 @@ class NotificationCaptureService : NotificationListenerService() {
         if (now - settings.lastSweepAt < 60L * 60L * 1000L) return
         settings.lastSweepAt = now
         runCatching { db.sweep(settings.retentionDays, settings.maxStored, now) }
+    }
+
+    private companion object {
+        const val FNV_OFFSET_BASIS = -0x340d631b7bdddcdbL // 0xcbf29ce484222325UL
+        const val FNV_PRIME = 0x100000001b3L
     }
 }

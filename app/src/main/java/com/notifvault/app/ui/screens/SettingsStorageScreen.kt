@@ -51,10 +51,14 @@ fun SettingsStorageScreen(
 
     var showClearDialog by remember { mutableStateOf(false) }
     var retention by remember(settings.retentionDays) {
-        mutableFloatStateOf(settings.retentionDays.toFloat())
+        mutableFloatStateOf(
+            if (settings.retentionDays <= 0) 91f else settings.retentionDays.coerceIn(1, 90).toFloat(),
+        )
     }
     var maxCap by remember(settings.maxStored) {
-        mutableFloatStateOf(settings.maxStored.coerceIn(0, 10_000).toFloat())
+        mutableFloatStateOf(
+            if (settings.maxStored <= 0) 10_500f else settings.maxStored.coerceIn(500, 10_000).toFloat(),
+        )
     }
 
     SettingsSubscreenScaffold(
@@ -79,7 +83,8 @@ fun SettingsStorageScreen(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val snappedDays = retention.roundToInt().coerceIn(0, 90)
+                val sliderDay = retention.roundToInt().coerceIn(1, 91)
+                val snappedDays = if (sliderDay >= 91) 0 else sliderDay
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -96,11 +101,12 @@ fun SettingsStorageScreen(
                     value = retention,
                     onValueChange = { retention = it },
                     onValueChangeFinished = {
-                        val snapped = retention.roundToInt().coerceIn(0, 90)
-                        retention = snapped.toFloat()
+                        val raw = retention.roundToInt().coerceIn(1, 91)
+                        val snapped = if (raw >= 91) 0 else raw
+                        retention = raw.toFloat()
                         viewModel.setRetentionDays(snapped)
                     },
-                    valueRange = 0f..90f,
+                    valueRange = 1f..91f,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -122,7 +128,7 @@ fun SettingsStorageScreen(
                             label = label,
                             selected = snappedDays == days,
                             onClick = {
-                                retention = days.toFloat()
+                                retention = if (days <= 0) 91f else days.toFloat()
                                 viewModel.setRetentionDays(days)
                             },
                         )
@@ -131,7 +137,8 @@ fun SettingsStorageScreen(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val snappedCap = ((maxCap / 500f).roundToInt() * 500).coerceIn(0, 10_000)
+                val rawCap = ((maxCap / 500f).roundToInt() * 500).coerceIn(500, 10_500)
+                val snappedCap = if (rawCap >= 10_500) 0 else rawCap
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -148,11 +155,12 @@ fun SettingsStorageScreen(
                     value = maxCap,
                     onValueChange = { maxCap = it },
                     onValueChangeFinished = {
-                        val snapped = ((maxCap / 500f).roundToInt() * 500).coerceIn(0, 10_000)
-                        maxCap = snapped.toFloat()
+                        val raw = ((maxCap / 500f).roundToInt() * 500).coerceIn(500, 10_500)
+                        val snapped = if (raw >= 10_500) 0 else raw
+                        maxCap = raw.toFloat()
                         viewModel.setMaxStored(snapped)
                     },
-                    valueRange = 0f..10_000f,
+                    valueRange = 500f..10_500f,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -174,7 +182,7 @@ fun SettingsStorageScreen(
                             label = label,
                             selected = snappedCap == cap,
                             onClick = {
-                                maxCap = cap.toFloat()
+                                maxCap = if (cap <= 0) 10_500f else cap.toFloat()
                                 viewModel.setMaxStored(cap)
                             },
                         )

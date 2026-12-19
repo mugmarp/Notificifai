@@ -29,6 +29,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -206,6 +207,24 @@ internal fun AskSheet(
                             selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
                         ),
                         modifier = Modifier.testTag("ask_suggestion_${prompt.lowercase().replace(' ', '_')}"),
+                    )
+                }
+            }
+
+            if (searching) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .testTag("ask_searching_bar"),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = colors.cardSurfaceElevated,
+                    )
+                    Text(
+                        text = "Searching local encrypted vault…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

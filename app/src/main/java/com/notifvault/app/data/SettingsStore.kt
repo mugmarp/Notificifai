@@ -233,6 +233,11 @@ class SettingsStore private constructor(context: Context) {
         get() = prefs.getLong(KEY_LAST_SWEEP, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_SWEEP, value).apply()
 
+    /** True once legacy plaintext rows have been encrypted via AES-256-GCM. */
+    var plaintextMigratedV1: Boolean
+        get() = prefs.getBoolean(KEY_PLAINTEXT_MIGRATED_V1, false)
+        set(value) = prefs.edit().putBoolean(KEY_PLAINTEXT_MIGRATED_V1, value).apply()
+
     companion object {
         private const val NAME = "notification_vault_settings"
         private const val KEY_MASTER = "master_enabled"
@@ -255,6 +260,7 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_PITCH_BLACK = "pitch_black_mode"
         private const val KEY_BLOCK_SCREENSHOTS = "block_screenshots"
         private const val KEY_LAST_SWEEP = "last_sweep"
+        private const val KEY_PLAINTEXT_MIGRATED_V1 = "plaintext_migrated_v1"
 
         @Volatile
         private var instance: SettingsStore? = null

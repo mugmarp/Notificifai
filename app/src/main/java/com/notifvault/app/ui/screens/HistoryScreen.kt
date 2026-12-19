@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,12 +61,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.notifvault.app.data.HistoryFilter
 import com.notifvault.app.data.NotificationRecord
 import com.notifvault.app.ui.VaultViewModel
 import com.notifvault.app.ui.components.EmptyState
@@ -76,6 +84,40 @@ import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import com.notifvault.app.ui.theme.MonoFontFamily
 import com.notifvault.app.util.SignalKind
 import kotlinx.coroutines.delay
+
+private enum class HistoryLens(val chipIndex: Int, val label: String) {
+    ALL(0, "All"),
+    MESSAGES(1, "Messages"),
+    OTP(2, "OTP"),
+    FLAGGED(3, "Flagged"),
+    RECOVERED(4, "Recovered"),
+    PROMOS(5, "Promos"),
+}
+
+private fun currentLensOf(filter: HistoryFilter): HistoryLens = when {
+    filter.signalKind == SignalKind.MESSAGE -> HistoryLens.MESSAGES
+    filter.signalKind == SignalKind.SECURITY -> HistoryLens.OTP
+    filter.onlyFlagged -> HistoryLens.FLAGGED
+    filter.onlyRevoked -> HistoryLens.RECOVERED
+    filter.signalKind == SignalKind.PROMO -> HistoryLens.PROMOS
+    else -> HistoryLens.ALL
+}
+
+private sealed interface HistoryListEntry {
+    val key: Any
+
+    data class Header(val title: String, val isFirst: Boolean) : HistoryListEntry {
+        override val key: String = "hdr_$title"
+    }
+
+    data class Row(
+        val record: NotificationRecord,
+        val isFirstInGroup: Boolean,
+        val isLastInGroup: Boolean,
+    ) : HistoryListEntry {
+        override val key: Long = record.id
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,6 +152,40 @@ fun HistoryScreen(
     var showMenu by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
+    val chipRowState = rememberLazyListState()
+    val haptics = LocalHapticFeedback.current
+    val activeLens = currentLensOf(filter)
+
+    fun applyLens(lens: HistoryLens) {
+        when (lens) {
+            HistoryLens.ALL -> viewModel.setPrimaryLens()
+            HistoryLens.MESSAGES -> viewModel.setPrimaryLens(signalKind = SignalKind.MESSAGE)
+            HistoryLens.OTP -> viewModel.setPrimaryLens(signalKind = SignalKind.SECURITY)
+            HistoryLens.FLAGGED -> viewModel.setPrimaryLens(onlyFlagged = true)
+            HistoryLens.RECOVERED -> viewModel.setPrimaryLens(onlyRevoked = true)
+            HistoryLens.PROMOS -> viewModel.setPrimaryLens(signalKind = SignalKind.PROMO)
+        }
+    }
+
+    fun stepLens(delta: Int) {
+        val all = HistoryLens.entries
+        val nextIndex = (activeLens.ordinal + delta).coerceIn(0, all.lastIndex)
+        if (nextIndex != activeLens.ordinal) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            applyLens(all[nextIndex])
+        }
+    }
+
+    LaunchedEffect(activeLens) {
+        chipRowState.animateScrollToItem(activeLens.chipIndex)
+    }
+
+    // Keep the text input in sync when filter.text is cleared externally.
+    LaunchedEffect(filter.text) {
+        if (filter.text.isEmpty() && searchText.isNotEmpty()) {
+            searchText = ""
+        }
+    }
 
     // Debounce search text without re-firing unchanged queries on tab return.
     LaunchedEffect(searchText) {
@@ -139,6 +215,22 @@ fun HistoryScreen(
     }
 
     val visibleRecords = records
+    val groupedEntries = remember(visibleRecords) {
+        if (visibleRecords.isEmpty()) return@remember emptyList()
+        val now = System.currentTimeMillis()
+        val headers = visibleRecords.map { TimeFormat.dayHeader(it.postedAt, now) }
+        buildList(visibleRecords.size + 4) {
+            visibleRecords.forEachIndexed { index, record ->
+                val header = headers[index]
+                val isFirst = index == 0 || header != headers[index - 1]
+                val isLast = index == visibleRecords.lastIndex || header != headers[index + 1]
+                if (isFirst) {
+                    add(HistoryListEntry.Header(header, isFirst = index == 0))
+                }
+                add(HistoryListEntry.Row(record, isFirstInGroup = isFirst, isLastInGroup = isLast))
+            }
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.statusBars,
@@ -272,6 +364,7 @@ fun HistoryScreen(
             FilterChipRow(
                 filter = filter,
                 activeDateLabel = activeDateLabel,
+                listState = chipRowState,
                 onClearAll = {
                     searchText = ""
                     viewModel.clearFilter()
@@ -304,13 +397,15 @@ fun HistoryScreen(
                             matchCount = matchCount,
                             filterActive = filter.isActive,
                             todayHourly = todayHourly,
+                            activeLens = activeLens,
+                            onStepLens = ::stepLens,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         )
                         EmptyState(
                             icon = if (filter.isActive) Icons.Filled.Search else Icons.Filled.Inbox,
                             title = if (filter.isActive) "No matches" else "Nothing captured yet",
                             message = if (filter.isActive) {
-                                "Try a different search, or tap All to clear filters."
+                                "Swipe the pulse strip or tap All to switch filters."
                             } else {
                                 "Every notification your phone receives will be saved here " +
                                     "and kept until you delete it."
@@ -336,6 +431,8 @@ fun HistoryScreen(
                             matchCount = matchCount,
                             filterActive = filter.isActive,
                             todayHourly = todayHourly,
+                            activeLens = activeLens,
+                            onStepLens = ::stepLens,
                             modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 8.dp),
                         )
                     }
@@ -350,20 +447,13 @@ fun HistoryScreen(
                         }
                     }
 
-                    itemsIndexed(
-                        items = visibleRecords,
-                        key = { _, record -> record.id },
-                    ) { index, record ->
-                        val header = TimeFormat.dayHeader(record.postedAt)
-                        val prevHeader = visibleRecords.getOrNull(index - 1)
-                            ?.let { TimeFormat.dayHeader(it.postedAt) }
-                        val nextHeader = visibleRecords.getOrNull(index + 1)
-                            ?.let { TimeFormat.dayHeader(it.postedAt) }
-                        val isFirstInGroup = index == 0 || header != prevHeader
-                        val isLastInGroup = index == visibleRecords.lastIndex || header != nextHeader
-                        if (isFirstInGroup) {
-                            Text(
-                                text = header.uppercase(),
+                    items(
+                        items = groupedEntries,
+                        key = { entry -> entry.key },
+                    ) { entry ->
+                        when (entry) {
+                            is HistoryListEntry.Header -> Text(
+                                text = entry.title.uppercase(),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = MonoFontFamily,
                                     letterSpacing = 1.1.sp,
@@ -371,21 +461,21 @@ fun HistoryScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(
-                                    top = if (index == 0) 2.dp else 12.dp,
+                                    top = if (entry.isFirst) 2.dp else 12.dp,
                                     bottom = 6.dp,
                                     start = 4.dp,
                                 ),
                             )
+                            is HistoryListEntry.Row -> NotificationRow(
+                                record = entry.record,
+                                trustedSenders = settings.trustedSenders,
+                                isFirstInGroup = entry.isFirstInGroup,
+                                isLastInGroup = entry.isLastInGroup,
+                                onClick = { detail = entry.record },
+                                onToggleStar = { viewModel.toggleStar(entry.record) },
+                                onToggleRead = { viewModel.toggleRead(entry.record) },
+                            )
                         }
-                        NotificationRow(
-                            record = record,
-                            trustedSenders = settings.trustedSenders,
-                            isFirstInGroup = isFirstInGroup,
-                            isLastInGroup = isLastInGroup,
-                            onClick = { detail = record },
-                            onToggleStar = { viewModel.toggleStar(record) },
-                            onToggleRead = { viewModel.toggleRead(record) },
-                        )
                     }
 
                     if (paging) {
@@ -519,93 +609,154 @@ private fun DailyPulseRibbon(
     matchCount: Int,
     filterActive: Boolean,
     todayHourly: IntArray,
+    activeLens: HistoryLens,
+    onStepLens: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalNoticifaiColors.current
     val primary = MaterialTheme.colorScheme.primary
     val muted = colors.hairlineBorder
-    val currentHour = remember { java.time.LocalTime.now().hour }
+    val currentHour = remember(todayHourly, todayCount) { java.time.LocalTime.now().hour }
+    var totalDrag by remember { mutableFloatStateOf(0f) }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = "Daily pulse strip. Lens: ${activeLens.label}. Swipe left or right to switch lens."
+            }
+            .pointerInput(activeLens) {
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDrag = 0f },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        totalDrag += dragAmount
+                    },
+                    onDragEnd = {
+                        when {
+                            totalDrag <= -56f -> onStepLens(+1)
+                            totalDrag >= 56f -> onStepLens(-1)
+                        }
+                        totalDrag = 0f
+                    },
+                    onDragCancel = { totalDrag = 0f },
+                )
+            }
+            .testTag("history_pulse_ribbon"),
         shape = RoundedCornerShape(14.dp),
         color = colors.cardSurface,
         border = BorderStroke(1.dp, colors.hairlineBorder),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(primary),
-                )
-                Text(
-                    text = "+$todayCount",
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontFamily = MonoFontFamily,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    fontWeight = FontWeight.Bold,
-                    color = primary,
-                )
-                Text(
-                    text = if (filterActive) {
-                        "today · $matchCount / $totalStored"
-                    } else {
-                        "today · $totalStored stored"
-                    },
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = MonoFontFamily,
-                        fontFeatureSettings = "tnum",
-                        fontSize = 11.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-
-            // 24-hour micro-sparkline showing today's arrival cadence at a glance.
-            Canvas(
-                modifier = Modifier
-                    .width(72.dp)
-                    .height(18.dp),
-            ) {
-                val maxVal = (todayHourly.maxOrNull() ?: 0).coerceAtLeast(1)
-                val barCount = 24
-                val step = size.width / barCount
-                val barWidth = (step * 0.58f).coerceAtLeast(1.5f)
-                for (h in 0 until barCount) {
-                    val count = todayHourly.getOrElse(h) { 0 }
-                    val fraction = count.toFloat() / maxVal.toFloat()
-                    val barHeight = if (count > 0) {
-                        (size.height * fraction).coerceAtLeast(3f)
-                    } else {
-                        2f
-                    }
-                    val color = when {
-                        h == currentHour && count > 0 -> primary
-                        count > 0 -> primary.copy(alpha = 0.55f)
-                        h <= currentHour -> muted
-                        else -> muted.copy(alpha = 0.35f)
-                    }
-                    drawRoundRect(
-                        color = color,
-                        topLeft = Offset(x = h * step, y = size.height - barHeight),
-                        size = Size(width = barWidth, height = barHeight),
-                        cornerRadius = CornerRadius(1.5f, 1.5f),
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(primary),
+                    )
+                    Text(
+                        text = "+$todayCount",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = MonoFontFamily,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = primary,
+                    )
+                    Text(
+                        text = if (filterActive) {
+                            "today · $matchCount / $totalStored"
+                        } else {
+                            "today · $totalStored stored"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = MonoFontFamily,
+                            fontFeatureSettings = "tnum",
+                            fontSize = 11.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
+
+                // 24-hour micro-sparkline showing today's arrival cadence at a glance.
+                Canvas(
+                    modifier = Modifier
+                        .width(72.dp)
+                        .height(18.dp),
+                ) {
+                    val maxVal = (todayHourly.maxOrNull() ?: 0).coerceAtLeast(1)
+                    val barCount = 24
+                    val step = size.width / barCount
+                    val barWidth = (step * 0.58f).coerceAtLeast(1.5f)
+                    for (h in 0 until barCount) {
+                        val count = todayHourly.getOrElse(h) { 0 }
+                        val fraction = count.toFloat() / maxVal.toFloat()
+                        val barHeight = if (count > 0) {
+                            (size.height * fraction).coerceAtLeast(3f)
+                        } else {
+                            2f
+                        }
+                        val color = when {
+                            h == currentHour && count > 0 -> primary
+                            count > 0 -> primary.copy(alpha = 0.55f)
+                            h <= currentHour -> muted
+                            else -> muted.copy(alpha = 0.35f)
+                        }
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(x = h * step, y = size.height - barHeight),
+                            size = Size(width = barWidth, height = barHeight),
+                            cornerRadius = CornerRadius(1.5f, 1.5f),
+                        )
+                    }
+                }
+            }
+
+            // Compact lens pager dots signaling swipe-to-switch-lens right on the pulse strip.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    HistoryLens.entries.forEach { lens ->
+                        val active = lens == activeLens
+                        Box(
+                            modifier = Modifier
+                                .height(3.dp)
+                                .width(if (active) 16.dp else 5.dp)
+                                .clip(CircleShape)
+                                .background(if (active) primary else muted),
+                        )
+                    }
+                }
+                Text(
+                    text = "Swipe · ${activeLens.label}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontSize = 10.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

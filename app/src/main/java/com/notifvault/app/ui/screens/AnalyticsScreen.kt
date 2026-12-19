@@ -5,7 +5,6 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,6 +47,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.notifvault.app.ui.AnalyticsState
 import com.notifvault.app.ui.VaultViewModel
 import com.notifvault.app.ui.components.AppIcon
@@ -88,22 +93,27 @@ fun AnalyticsScreen(
 ) {
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
-    val dbRevision by viewModel.dbRevision.collectAsStateWithLifecycle()
+    val uiRevision by viewModel.uiRevision.collectAsStateWithLifecycle()
     val colors = LocalNoticifaiColors.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val dockPadding = LocalDockBottomPadding.current +
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    LaunchedEffect(dbRevision, settings.hiddenPackages, settings.trustedSenders) {
-        viewModel.refreshAnalytics(analytics.windowDays)
+    val initialPage = WINDOW_OPTIONS.indexOfFirst { it.first == analytics.windowDays }.coerceAtLeast(0)
+    val pagerState = rememberPagerState(initialPage = initialPage) { WINDOW_OPTIONS.size }
+    val chipRowState = rememberLazyListState()
+
+    val activeWindowDays = WINDOW_OPTIONS[pagerState.settledPage].first
+    LaunchedEffect(pagerState.settledPage) {
+        chipRowState.animateScrollToItem(pagerState.settledPage)
+        viewModel.refreshAnalytics(activeWindowDays)
+    }
+    LaunchedEffect(uiRevision, settings.hiddenPackages, settings.trustedSenders) {
+        viewModel.refreshAnalytics(activeWindowDays)
     }
 
     val state = analytics
-    val peakHour = state.hourly.withIndex()
-        .filter { it.value > 0 }
-        .maxByOrNull { it.value }
-        ?.index
-    val maxAppCount = state.topApps.firstOrNull()?.count?.coerceAtLeast(1) ?: 1
 
     Scaffold(
         contentWindowInsets = WindowInsets.statusBars,
@@ -120,7 +130,7 @@ fun AnalyticsScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = analyticsWindowSubtitle(state.windowDays),
+                            text = analyticsWindowSubtitle(activeWindowDays),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -134,15 +144,14 @@ fun AnalyticsScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+            LazyRow(
+                state = chipRowState,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                WINDOW_OPTIONS.forEach { (days, label) ->
-                    val selected = state.windowDays == days
+                itemsIndexed(WINDOW_OPTIONS) { index, (days, label) ->
+                    val selected = pagerState.currentPage == index
                     val tagSuffix = when (days) {
                         1 -> "today"
                         -1 -> "yesterday"
@@ -151,7 +160,7 @@ fun AnalyticsScreen(
                     }
                     FilterChip(
                         selected = selected,
-                        onClick = { viewModel.refreshAnalytics(days) },
+                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
                         shape = CircleShape,
                         label = { Text(label) },
                         colors = FilterChipDefaults.filterChipColors(
@@ -171,34 +180,52 @@ fun AnalyticsScreen(
                 }
             }
 
-            if (state.totalInWindow == 0) {
-                EmptyState(
-                    icon = Icons.Filled.InsertChartOutlined,
-                    title = "Nothing to report yet",
-                    message = "Once notifications have been captured for this window, this " +
-                        "screen shows your 24-hour rhythm, top apps, and Scam Guard alerts.",
-                )
-                return@Column
-            }
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("insights_pager"),
+                beyondViewportPageCount = 0,
+            ) { pageIndex ->
+                val pageDays = WINDOW_OPTIONS[pageIndex].first
+                if (state.windowDays != pageDays) {
+                    Box(modifier = Modifier.fillMaxSize())
+                    return@HorizontalPager
+                }
 
-            val daySpan = when (state.windowDays) {
-                1, -1 -> 1
-                0 -> state.daily.size.coerceAtLeast(1)
-                else -> state.windowDays.coerceAtLeast(1)
-            }
-            val avgPerDay = state.totalInWindow.toFloat() / daySpan
-            val paceLabel = if (avgPerDay < 1f) "<1/d" else "~${avgPerDay.roundToInt()}/d"
+                if (state.totalInWindow == 0) {
+                    EmptyState(
+                        icon = Icons.Filled.InsertChartOutlined,
+                        title = "Nothing to report yet",
+                        message = "Once notifications have been captured for this window, this " +
+                            "screen shows your 24-hour rhythm, top apps, and Scam Guard alerts.",
+                    )
+                    return@HorizontalPager
+                }
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 14.dp,
-                    end = 14.dp,
-                    top = 6.dp,
-                    bottom = dockPadding + 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+                val peakHour = state.hourly.withIndex()
+                    .filter { it.value > 0 }
+                    .maxByOrNull { it.value }
+                    ?.index
+                val maxAppCount = state.topApps.firstOrNull()?.count?.coerceAtLeast(1) ?: 1
+                val daySpan = when (state.windowDays) {
+                    1, -1 -> 1
+                    0 -> state.daily.size.coerceAtLeast(1)
+                    else -> state.windowDays.coerceAtLeast(1)
+                }
+                val avgPerDay = state.totalInWindow.toFloat() / daySpan
+                val paceLabel = if (avgPerDay < 1f) "<1/d" else "~${avgPerDay.roundToInt()}/d"
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 6.dp,
+                        bottom = dockPadding + 16.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                 item(key = "hero") {
                     InsightsHeroCard(
                         state = state,
@@ -425,6 +452,7 @@ fun AnalyticsScreen(
             }
         }
     }
+}
 }
 
 @Composable

@@ -2,7 +2,6 @@ package com.notifvault.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.notifvault.app.data.InstalledApp
 import com.notifvault.app.data.TrackMode
 import com.notifvault.app.ui.VaultViewModel
@@ -100,52 +105,36 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
     val apps by viewModel.installedApps.collectAsStateWithLifecycle()
     val rules by viewModel.appRules.collectAsStateWithLifecycle()
     val appTotals by viewModel.appTotals.collectAsStateWithLifecycle()
-    val dbRevision by viewModel.dbRevision.collectAsStateWithLifecycle()
+    val uiRevision by viewModel.uiRevision.collectAsStateWithLifecycle()
     val colors = LocalNoticifaiColors.current
+    val scope = rememberCoroutineScope()
     val dockPadding = LocalDockBottomPadding.current +
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    LaunchedEffect(dbRevision) {
+    // Full PackageManager scan runs once; live notification arrivals only refresh DB counts.
+    LaunchedEffect(Unit) {
         viewModel.refreshApps()
+    }
+    LaunchedEffect(uiRevision) {
+        if (uiRevision > 0L) viewModel.refreshAppTotals()
     }
 
     var query by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(AppCategoryFilter.ALL) }
     var sortOrder by remember { mutableStateOf(AppSortOrder.MOST) }
+    val categories = AppCategoryFilter.entries
+    val pagerState = rememberPagerState(initialPage = 0) { categories.size }
+    val chipRowState = rememberLazyListState()
+
+    LaunchedEffect(pagerState.settledPage) {
+        // Offset by 1 because item 0 is the sort cycler chip.
+        chipRowState.animateScrollToItem((pagerState.settledPage + 1).coerceAtLeast(0))
+    }
 
     val customCount = remember(rules, settings.hiddenPackages) {
         (rules.filterValues { it != TrackMode.ALWAYS }.keys + settings.hiddenPackages).size
     }
     val maxAlerts = remember(appTotals) {
         (appTotals.values.maxOrNull() ?: 0).coerceAtLeast(1)
-    }
-
-    val filtered = remember(apps, query, category, rules, settings.hiddenPackages, appTotals, sortOrder) {
-        val base = apps.asSequence()
-            .filter { app ->
-                when (category) {
-                    AppCategoryFilter.ALL -> true
-                    AppCategoryFilter.USER -> !app.isSystem
-                    AppCategoryFilter.SYSTEM -> app.isSystem
-                    AppCategoryFilter.CUSTOM ->
-                        (rules[app.packageName] ?: TrackMode.ALWAYS) != TrackMode.ALWAYS
-                    AppCategoryFilter.HIDDEN -> app.packageName in settings.hiddenPackages
-                }
-            }
-            .filter { app ->
-                query.isBlank() ||
-                    app.label.contains(query, ignoreCase = true) ||
-                    app.packageName.contains(query, ignoreCase = true)
-            }
-        val comparator = when (sortOrder) {
-            AppSortOrder.MOST -> compareByDescending<InstalledApp> { appTotals[it.packageName] ?: 0 }
-                .thenBy { it.isSystem }
-                .thenBy { it.label.lowercase() }
-            AppSortOrder.NAME -> compareBy<InstalledApp> { it.label.lowercase() }
-            AppSortOrder.LEAST -> compareBy<InstalledApp> { appTotals[it.packageName] ?: 0 }
-                .thenBy { it.label.lowercase() }
-        }
-        base.sortedWith(comparator).toList()
     }
 
     Scaffold(
@@ -189,50 +178,51 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            LazyRow(
+                state = chipRowState,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilterChip(
-                    selected = true,
-                    onClick = { sortOrder = sortOrder.next() },
-                    shape = CircleShape,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Sort,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = sortOrder.label,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.accentTintSurface,
-                        selectedLabelColor = colors.accentTintContent,
-                        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
+                item(key = "sort") {
+                    FilterChip(
                         selected = true,
-                        selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                    ),
-                    modifier = Modifier
-                        .semantics { contentDescription = "Sort apps: ${sortOrder.label}. Tap to cycle." }
-                        .testTag("apps_sort_cycler"),
-                )
-                AppCategoryFilter.entries.forEach { option ->
-                    val selected = category == option
+                        onClick = { sortOrder = sortOrder.next() },
+                        shape = CircleShape,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Sort,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = sortOrder.label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colors.accentTintSurface,
+                            selectedLabelColor = colors.accentTintContent,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = true,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                        ),
+                        modifier = Modifier
+                            .semantics { contentDescription = "Sort apps: ${sortOrder.label}. Tap to cycle." }
+                            .testTag("apps_sort_cycler"),
+                    )
+                }
+                itemsIndexed(categories) { index, option ->
+                    val selected = pagerState.currentPage == index
                     FilterChip(
                         selected = selected,
-                        onClick = { category = option },
+                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
                         shape = CircleShape,
                         label = { Text(option.label) },
                         colors = FilterChipDefaults.filterChipColors(
@@ -252,40 +242,77 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
                 }
             }
 
-            if (filtered.isEmpty()) {
-                EmptyState(
-                    icon = Icons.Filled.Apps,
-                    title = "No apps match",
-                    message = if (category != AppCategoryFilter.ALL) {
-                        "Try switching to All apps or clearing your search."
-                    } else {
-                        "Try a different search term."
-                    },
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = 4.dp,
-                        bottom = dockPadding + 16.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(items = filtered, key = { it.packageName }) { app ->
-                        val count = appTotals[app.packageName] ?: 0
-                        AppRuleRow(
-                            app = app,
-                            alertCount = count,
-                            noiseFraction = count.toFloat() / maxAlerts.toFloat(),
-                            mode = rules[app.packageName] ?: TrackMode.ALWAYS,
-                            hidden = app.packageName in settings.hiddenPackages,
-                            onModeChange = { mode ->
-                                viewModel.setAppMode(app.packageName, mode)
-                            },
-                            onToggleHidden = { viewModel.toggleHidden(app.packageName) },
-                        )
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("apps_pager"),
+                beyondViewportPageCount = 0,
+            ) { pageIndex ->
+                val pageCategory = categories[pageIndex]
+                val filtered = remember(apps, query, pageCategory, rules, settings.hiddenPackages, appTotals, sortOrder) {
+                    val base = apps.asSequence()
+                        .filter { app ->
+                            when (pageCategory) {
+                                AppCategoryFilter.ALL -> true
+                                AppCategoryFilter.USER -> !app.isSystem
+                                AppCategoryFilter.SYSTEM -> app.isSystem
+                                AppCategoryFilter.CUSTOM ->
+                                    (rules[app.packageName] ?: TrackMode.ALWAYS) != TrackMode.ALWAYS
+                                AppCategoryFilter.HIDDEN -> app.packageName in settings.hiddenPackages
+                            }
+                        }
+                        .filter { app ->
+                            query.isBlank() ||
+                                app.label.contains(query, ignoreCase = true) ||
+                                app.packageName.contains(query, ignoreCase = true)
+                        }
+                    val comparator = when (sortOrder) {
+                        AppSortOrder.MOST -> compareByDescending<InstalledApp> { appTotals[it.packageName] ?: 0 }
+                            .thenBy { it.isSystem }
+                            .thenBy { it.label.lowercase() }
+                        AppSortOrder.NAME -> compareBy<InstalledApp> { it.label.lowercase() }
+                        AppSortOrder.LEAST -> compareBy<InstalledApp> { appTotals[it.packageName] ?: 0 }
+                            .thenBy { it.label.lowercase() }
+                    }
+                    base.sortedWith(comparator).toList()
+                }
+
+                if (filtered.isEmpty()) {
+                    EmptyState(
+                        icon = Icons.Filled.Apps,
+                        title = "No apps match",
+                        message = if (pageCategory != AppCategoryFilter.ALL) {
+                            "Swipe or switch to All apps, or clear your search."
+                        } else {
+                            "Try a different search term."
+                        },
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 4.dp,
+                            bottom = dockPadding + 16.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(items = filtered, key = { it.packageName }) { app ->
+                            val count = appTotals[app.packageName] ?: 0
+                            AppRuleRow(
+                                app = app,
+                                alertCount = count,
+                                noiseFraction = count.toFloat() / maxAlerts.toFloat(),
+                                mode = rules[app.packageName] ?: TrackMode.ALWAYS,
+                                hidden = app.packageName in settings.hiddenPackages,
+                                onModeChange = { mode ->
+                                    viewModel.setAppMode(app.packageName, mode)
+                                },
+                                onToggleHidden = { viewModel.toggleHidden(app.packageName) },
+                            )
+                        }
                     }
                 }
             }

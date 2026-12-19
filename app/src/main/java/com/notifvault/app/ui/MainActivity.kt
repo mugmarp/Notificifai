@@ -429,7 +429,18 @@ private fun VaultRoot(viewModel: VaultViewModel) {
         )
     }
 
+    val uiRevision by viewModel.uiRevision.collectAsStateWithLifecycle()
     askDetail?.let { record ->
+        LaunchedEffect(uiRevision, record.id) {
+            if (uiRevision > 0L) {
+                val refreshed = viewModel.findRecord(record.id)
+                if (refreshed == null) {
+                    askDetail = null
+                } else if (refreshed != askDetail) {
+                    askDetail = refreshed
+                }
+            }
+        }
         DetailSheet(
             record = record,
             trustedSenders = settings.trustedSenders,

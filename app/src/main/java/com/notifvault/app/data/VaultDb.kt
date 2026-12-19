@@ -305,7 +305,7 @@ class VaultDb private constructor(
      * or app-initiated cancellation) while preserving its originally captured content.
      */
     fun markRevokedForKey(sbnKey: String, revokedAt: Long = System.currentTimeMillis()) {
-        runWriteSync {
+        writeExecutor.execute {
             try {
                 val stmt = writableDatabase.compileStatement(
                     "UPDATE $TABLE SET is_read = 1, was_revoked = 1, " +
@@ -353,49 +353,63 @@ class VaultDb private constructor(
     /** Encrypts any legacy plaintext rows created before AES-GCM storage was enabled. */
     fun migratePlaintextToEncrypted() {
         writeExecutor.execute {
+            migratePlaintextToEncryptedInternal()
+        }
+    }
+
+    /** Synchronous migration returning true when the scan completes cleanly. */
+    fun migratePlaintextToEncryptedSync(): Boolean = try {
+        runWriteSync { migratePlaintextToEncryptedInternal() }
+    } catch (e: Exception) {
+        android.util.Log.e(TAG, "migratePlaintextToEncryptedSync failed", e)
+        false
+    }
+
+    private fun migratePlaintextToEncryptedInternal(): Boolean {
+        return try {
+            val db = writableDatabase
+            db.beginTransaction()
+            var changed = 0
             try {
-                val db = writableDatabase
-                db.beginTransaction()
-                var changed = 0
-                try {
-                    db.rawQuery(
-                        "SELECT id, title, body, sub_text, sender, conversation FROM $TABLE",
-                        null,
-                    ).use { c ->
-                        while (c.moveToNext()) {
-                            val id = c.getLong(0)
-                            val title = c.getString(1)
-                            val body = c.getString(2)
-                            val subText = if (c.isNull(3)) null else c.getString(3)
-                            val sender = if (c.isNull(4)) null else c.getString(4)
-                            val conv = if (c.isNull(5)) null else c.getString(5)
+                db.rawQuery(
+                    "SELECT id, title, body, sub_text, sender, conversation FROM $TABLE",
+                    null,
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val title = c.getString(1)
+                        val body = c.getString(2)
+                        val subText = if (c.isNull(3)) null else c.getString(3)
+                        val sender = if (c.isNull(4)) null else c.getString(4)
+                        val conv = if (c.isNull(5)) null else c.getString(5)
 
-                            val needsUpgrade = (!title.isNullOrEmpty() && !crypto.isEncrypted(title)) ||
-                                (!body.isNullOrEmpty() && !crypto.isEncrypted(body)) ||
-                                (!subText.isNullOrEmpty() && !crypto.isEncrypted(subText)) ||
-                                (!sender.isNullOrEmpty() && !crypto.isEncrypted(sender)) ||
-                                (!conv.isNullOrEmpty() && !crypto.isEncrypted(conv))
-                            if (!needsUpgrade) continue
+                        val needsUpgrade = (!title.isNullOrEmpty() && !crypto.isEncrypted(title)) ||
+                            (!body.isNullOrEmpty() && !crypto.isEncrypted(body)) ||
+                            (!subText.isNullOrEmpty() && !crypto.isEncrypted(subText)) ||
+                            (!sender.isNullOrEmpty() && !crypto.isEncrypted(sender)) ||
+                            (!conv.isNullOrEmpty() && !crypto.isEncrypted(conv))
+                        if (!needsUpgrade) continue
 
-                            val values = ContentValues().apply {
-                                put("title", crypto.encrypt(title).orEmpty())
-                                put("body", crypto.encrypt(body).orEmpty())
-                                put("sub_text", crypto.encrypt(subText))
-                                put("sender", crypto.encrypt(sender))
-                                put("conversation", crypto.encrypt(conv))
-                            }
-                            db.update(TABLE, values, "id = ?", arrayOf(id.toString()))
-                            changed++
+                        val values = ContentValues().apply {
+                            put("title", crypto.encrypt(title).orEmpty())
+                            put("body", crypto.encrypt(body).orEmpty())
+                            put("sub_text", crypto.encrypt(subText))
+                            put("sender", crypto.encrypt(sender))
+                            put("conversation", crypto.encrypt(conv))
                         }
+                        db.update(TABLE, values, "id = ?", arrayOf(id.toString()))
+                        changed++
                     }
-                    db.setTransactionSuccessful()
-                } finally {
-                    db.endTransaction()
                 }
-                if (changed > 0) touch()
-            } catch (e: Exception) {
-                android.util.Log.e(TAG, "migratePlaintextToEncrypted failed", e)
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
+            if (changed > 0) touch()
+            true
+        } catch (e: Exception) {
+            android.util.Log.e(TAG, "migratePlaintextToEncrypted failed", e)
+            false
         }
     }
 
@@ -741,8 +755,11 @@ class VaultDb private constructor(
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
     }
 
-    /** Every record matching [filter], oldest first - used by the exporters. */
-    fun exportMatching(filter: HistoryFilter): List<NotificationRecord> {
+    /**
+     * Streams every record matching [filter] without materialising a full list,
+     * cutting memory pressure for Insights aggregation over large windows.
+     */
+    fun forEachMatching(filter: HistoryFilter, onEach: (NotificationRecord) -> Unit) {
         val (where, args) = buildNonTextWhere(filter)
         val needsDecryptFilter = filter.text.trim().isNotEmpty() ||
             filter.signalKind != null ||
@@ -752,17 +769,29 @@ class VaultDb private constructor(
             if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
             append(" ORDER BY posted_at ASC")
         }
-        return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+        readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
             val idx = RecordCursorIndices(c)
-            buildList {
-                while (c.moveToNext()) {
-                    val rec = c.toRecord(idx)
-                    if (!needsDecryptFilter || matchesContentFilter(rec, filter)) {
-                        add(rec)
-                    }
+            while (c.moveToNext()) {
+                val rec = c.toRecord(idx)
+                if (!needsDecryptFilter || matchesContentFilter(rec, filter)) {
+                    onEach(rec)
                 }
             }
         }
+    }
+
+    /** Looks up a single notification by row id, or null if deleted. */
+    fun recordById(id: Long): NotificationRecord? =
+        readableDatabase.rawQuery(
+            "SELECT * FROM $TABLE WHERE id = ? LIMIT 1",
+            arrayOf(id.toString()),
+        ).use { c ->
+            if (c.moveToFirst()) c.toRecord(RecordCursorIndices(c)) else null
+        }
+
+    /** Every record matching [filter], oldest first - used by the exporters. */
+    fun exportMatching(filter: HistoryFilter): List<NotificationRecord> = buildList {
+        forEachMatching(filter) { add(it) }
     }
 
     // -------------------------------------------------------------- internal

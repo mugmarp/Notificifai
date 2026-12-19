@@ -22,10 +22,13 @@ import com.notifvault.app.util.NotificationClassifier
 import com.notifvault.app.util.PinHasher
 import com.notifvault.app.util.SignalKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,6 +60,7 @@ data class SettingsState(
     val totalStored: Int = 0,
 )
 
+@OptIn(FlowPreview::class)
 class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     private val db = VaultDb.get(app)
@@ -103,11 +107,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             refreshSummaryCounts()
         }
         viewModelScope.launch {
-            // The capture service bumps the revision on every write. Re-read the
-            // span already on screen rather than resetting to page one, so an
-            // arriving notification does not collapse the user's scroll
-            // position or discard the pages they had scrolled back through.
-            db.revision.drop(1).collect {
+            // Coalesce notification bursts so rapid arrivals trigger one clean UI reload
+            // instead of overlapping full scans and Keystore decryptions.
+            db.revision.drop(1).debounce(250L).collect {
                 reloadLock.withLock { reloadLoadedSpan() }
                 refreshSummaryCounts()
             }
@@ -186,8 +188,25 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _paging.value = true
         viewModelScope.launch {
             try {
-                loadedSpan += VaultDb.PAGE_SIZE
-                reloadLock.withLock { reloadLoadedSpan() }
+                reloadLock.withLock {
+                    val current = _records.value
+                    val f = _filter.value
+                    if (current.isEmpty()) {
+                        loadedSpan = VaultDb.PAGE_SIZE
+                        reloadLoadedSpan()
+                    } else {
+                        val nextPage = withContext(Dispatchers.IO) {
+                            db.query(f, limit = VaultDb.PAGE_SIZE + 1, offset = current.size)
+                        }
+                        val existingIds = current.mapTo(HashSet(current.size * 2)) { it.id }
+                        val fresh = nextPage.take(VaultDb.PAGE_SIZE).filter { it.id !in existingIds }
+                        loadedSpan += VaultDb.PAGE_SIZE
+                        _hasMore.value = nextPage.size > VaultDb.PAGE_SIZE
+                        if (fresh.isNotEmpty()) {
+                            _records.value = current + fresh
+                        }
+                    }
+                }
             } finally {
                 _paging.value = false
             }
@@ -195,8 +214,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Apps that have at least one notification in the vault, for the filter sheet. */
+    @OptIn(FlowPreview::class)
     val packagesInVault: StateFlow<List<Pair<String, String>>> =
         db.revision
+            .debounce(250L)
             .map { withContext(Dispatchers.IO) { db.packagesInVault() } }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -205,6 +226,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     val isCapturing: StateFlow<Boolean> = CaptureBus.connected
     val capturedThisSession: StateFlow<Int> = CaptureBus.capturedCount
     val dbRevision: StateFlow<Long> = db.revision
+
+    @OptIn(FlowPreview::class)
+    val uiRevision: StateFlow<Long> = db.revision
+        .debounce(250L)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), db.revision.value)
 
     // -------------------------------------------------------------- settings
 
@@ -239,8 +265,8 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         totalStored = 0,
     )
 
-    /** Re-reads settings and adds the one value that needs a blocking DB hit. */
-    private suspend fun loadSettings() {
+    /** Re-reads settings and optionally refreshes DB summary counts. */
+    private suspend fun loadSettings(refreshCounts: Boolean = true) {
         val snap = readSettings()
         val currentFilter = _filter.value
         if (currentFilter.excludedPackages != snap.hiddenPackages ||
@@ -252,11 +278,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         _settingsState.value = snap.copy(totalStored = _settingsState.value.totalStored)
-        refreshSummaryCounts()
+        if (refreshCounts) {
+            refreshSummaryCounts()
+        }
     }
 
-    fun refreshSettings() {
-        viewModelScope.launch { loadSettings() }
+    fun refreshSettings(refreshCounts: Boolean = true) {
+        viewModelScope.launch { loadSettings(refreshCounts) }
     }
 
     // -------------------------------------------------------------- analytics
@@ -293,25 +321,27 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                         WindowBounds(start, now, today.minusDays((days - 1).coerceAtLeast(0).toLong()), today)
                     }
                 }
-                val windowRecords = db.exportMatching(
-                    HistoryFilter(
-                        excludedPackages = excluded,
-                        from = if (since > 0L) since else null,
-                        to = until,
-                    ),
-                )
                 val signalMap = SignalKind.entries.associateWith { 0 }.toMutableMap()
                 val weekdayCounts = mutableMapOf<java.time.DayOfWeek, Int>()
                 val hourly = IntArray(24)
                 val rawDaily = mutableMapOf<String, Int>()
                 val appCounts = mutableMapOf<String, Int>()
                 val appLabels = mutableMapOf<String, String>()
+                var total = 0
                 var quiet = 0
                 var flagged = 0
                 var revoked = 0
                 var earliestDate: java.time.LocalDate? = null
 
-                windowRecords.forEach { rec ->
+                db.forEachMatching(
+                    HistoryFilter(
+                        excludedPackages = excluded,
+                        from = if (since > 0L) since else null,
+                        to = until,
+                    ),
+                ) { rec ->
+                    ensureActive()
+                    total++
                     val kind = NotificationClassifier.classify(rec)
                     signalMap[kind] = (signalMap[kind] ?: 0) + 1
                     if (rec.duringQuietHours) quiet++
@@ -368,7 +398,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     activeAppCount = appCounts.size,
                     hourly = hourly,
                     daily = filledDaily,
-                    totalInWindow = windowRecords.size,
+                    totalInWindow = total,
                     signalCounts = signalMap,
                     quietCount = quiet,
                     flaggedCount = flagged,
@@ -427,6 +457,19 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setOnlyRevoked(value: Boolean) {
         _filter.value = _filter.value.copy(onlyRevoked = value)
+    }
+
+    /** Switches the mutually-exclusive History lens in a single query while preserving modifiers. */
+    fun setPrimaryLens(
+        signalKind: SignalKind? = null,
+        onlyFlagged: Boolean = false,
+        onlyRevoked: Boolean = false,
+    ) {
+        _filter.value = _filter.value.copy(
+            signalKind = signalKind,
+            onlyFlagged = onlyFlagged,
+            onlyRevoked = onlyRevoked,
+        )
     }
 
     private fun filterBoundsForWindow(windowDays: Int?): Triple<Long?, Long?, String?> {
@@ -581,7 +624,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         settings.ignoreKeywords = settings.ignoreKeywords - keyword
     }
 
-    fun toggleHidden(pkg: String) = update {
+    fun toggleHidden(pkg: String) = update(refreshCounts = true) {
         val current = settings.hiddenPackages
         val next = if (pkg in current) current - pkg else current + pkg
         settings.hiddenPackages = next
@@ -715,6 +758,20 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun refreshAppTotals() {
+        viewModelScope.launch {
+            val counts = withContext(Dispatchers.IO) {
+                db.topApps(since = 0L, limit = 500, excludedPackages = emptySet())
+                    .associate { it.packageName to it.count }
+            }
+            _appTotals.value = counts
+        }
+    }
+
+    suspend fun findRecord(id: Long): NotificationRecord? = withContext(Dispatchers.IO) {
+        db.recordById(id)
+    }
+
     fun launchApp(pkg: String): Boolean = catalog.launch(pkg)
 
     /** Records for the export picker, honouring all active History filters. */
@@ -722,9 +779,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         db.exportMatching(_filter.value)
     }
 
-    private inline fun update(block: () -> Unit) {
+    private inline fun update(refreshCounts: Boolean = false, block: () -> Unit) {
         block()
-        refreshSettings()
+        refreshSettings(refreshCounts)
     }
 }
 

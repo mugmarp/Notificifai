@@ -65,6 +65,7 @@ fun SettingsPrivacyScreen(
     val colors = LocalNoticifaiColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val biometricsAvailable = remember { viewModel.hasBiometricsAvailable() }
 
     var showPinDialog by remember { mutableStateOf(false) }
     var pendingPinAction by remember { mutableStateOf<PinAuthAction?>(null) }
@@ -160,7 +161,7 @@ fun SettingsPrivacyScreen(
             )
             SettingRow(
                 title = "Biometric unlock",
-                subtitle = if (viewModel.hasBiometricsAvailable()) {
+                subtitle = if (biometricsAvailable) {
                     "Use your fingerprint, face, or screen lock"
                 } else {
                     "No biometrics or screen lock set up on this device"
@@ -178,7 +179,7 @@ fun SettingsPrivacyScreen(
                                 viewModel.setBiometricEnabled(enabled)
                             }
                         },
-                        enabled = viewModel.hasBiometricsAvailable(),
+                        enabled = biometricsAvailable,
                         modifier = Modifier.testTag("biometric_unlock_switch"),
                     )
                 },
