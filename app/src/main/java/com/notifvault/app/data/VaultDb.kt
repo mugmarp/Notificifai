@@ -124,10 +124,23 @@ class VaultDb private constructor(
     }
 
     private fun saveSyncInternal(record: NotificationRecord, preserveReadState: Boolean) {
+        // Encrypt incoming text before acquiring the SQLite write lock so Keystore
+        // work does not block concurrent readers or writers.
+        val encTitle = crypto.encrypt(record.title).orEmpty()
+        val encBody = crypto.encrypt(record.body).orEmpty()
+        val encSubText = crypto.encrypt(record.subText)
+        val encSender = crypto.encrypt(record.sender)
+        val encConversation = crypto.encrypt(record.conversationTitle)
+
         val db = writableDatabase
         db.beginTransaction()
         try {
             var existingId: Long? = null
+            var oldRawTitle = ""
+            var oldRawBody = ""
+            var oldRawSubText: String? = null
+            var oldRawSender: String? = null
+            var oldRawConversation: String? = null
             var oldTitle: String? = null
             var oldBody: String? = null
             var oldSubText: String? = null
@@ -150,11 +163,16 @@ class VaultDb private constructor(
             ).use { c ->
                 if (c.moveToFirst()) {
                     existingId = c.getLong(0)
-                    oldTitle = crypto.decrypt(c.getString(1)).orEmpty()
-                    oldBody = crypto.decrypt(c.getString(2)).orEmpty()
-                    oldSubText = crypto.decrypt(if (c.isNull(3)) null else c.getString(3))
-                    oldSender = crypto.decrypt(if (c.isNull(4)) null else c.getString(4))
-                    oldConversation = crypto.decrypt(if (c.isNull(5)) null else c.getString(5))
+                    oldRawTitle = c.getString(1)
+                    oldRawBody = c.getString(2)
+                    oldRawSubText = if (c.isNull(3)) null else c.getString(3)
+                    oldRawSender = if (c.isNull(4)) null else c.getString(4)
+                    oldRawConversation = if (c.isNull(5)) null else c.getString(5)
+                    oldTitle = crypto.decrypt(oldRawTitle).orEmpty()
+                    oldBody = crypto.decrypt(oldRawBody).orEmpty()
+                    oldSubText = crypto.decrypt(oldRawSubText)
+                    oldSender = crypto.decrypt(oldRawSender)
+                    oldConversation = crypto.decrypt(oldRawConversation)
                     oldPostedAt = c.getLong(6)
                     oldHasImage = c.getInt(7)
                     oldActions = c.getString(8)
@@ -174,25 +192,40 @@ class VaultDb private constructor(
                 !oldBody.isNullOrBlank() &&
                 !isDeletionPlaceholder(oldBody.orEmpty())
 
-            val effectiveTitle = if (incomingIsDeletionNotice && !oldTitle.isNullOrBlank()) oldTitle.orEmpty() else record.title
+            val keepOldTitle = incomingIsDeletionNotice && !oldTitle.isNullOrBlank()
+            val effectiveTitle = if (keepOldTitle) oldTitle.orEmpty() else record.title
             val effectiveBody = if (incomingIsDeletionNotice) oldBody.orEmpty() else record.body
-            val effectiveSubText = if (incomingIsDeletionNotice && oldSubText != null) oldSubText else record.subText
             val effectiveSender = if (incomingIsDeletionNotice && oldSender != null) oldSender else record.sender
-            val effectiveConversation = if (incomingIsDeletionNotice && oldConversation != null) oldConversation else record.conversationTitle
             val effectivePostedAt = if (incomingIsDeletionNotice) oldPostedAt else record.postedAt
             val effectiveHasImage = if (incomingIsDeletionNotice) oldHasImage else if (record.hasImage) 1 else 0
             val effectiveActions = if (incomingIsDeletionNotice && record.actions.isBlank()) oldActions else record.actions
             val effectiveRemoteInputs = if (incomingIsDeletionNotice && record.remoteInputCount == 0) oldRemoteInputs else record.remoteInputCount
 
+            val outTitle = if (keepOldTitle) {
+                if (crypto.isEncrypted(oldRawTitle)) oldRawTitle else crypto.encrypt(oldTitle).orEmpty()
+            } else encTitle
+            val outBody = if (incomingIsDeletionNotice) {
+                if (crypto.isEncrypted(oldRawBody)) oldRawBody else crypto.encrypt(oldBody).orEmpty()
+            } else encBody
+            val outSubText = if (incomingIsDeletionNotice && oldSubText != null) {
+                if (crypto.isEncrypted(oldRawSubText)) oldRawSubText else crypto.encrypt(oldSubText)
+            } else encSubText
+            val outSender = if (incomingIsDeletionNotice && oldSender != null) {
+                if (crypto.isEncrypted(oldRawSender)) oldRawSender else crypto.encrypt(oldSender)
+            } else encSender
+            val outConversation = if (incomingIsDeletionNotice && oldConversation != null) {
+                if (crypto.isEncrypted(oldRawConversation)) oldRawConversation else crypto.encrypt(oldConversation)
+            } else encConversation
+
             val values = ContentValues().apply {
                 put("sbn_key", record.key)
                 put("package_name", record.packageName)
                 put("app_label", record.appLabel)
-                put("title", crypto.encrypt(effectiveTitle).orEmpty())
-                put("body", crypto.encrypt(effectiveBody).orEmpty())
-                put("sub_text", crypto.encrypt(effectiveSubText))
-                put("sender", crypto.encrypt(effectiveSender))
-                put("conversation", crypto.encrypt(effectiveConversation))
+                put("title", outTitle)
+                put("body", outBody)
+                put("sub_text", outSubText)
+                put("sender", outSender)
+                put("conversation", outConversation)
                 put("group_key", record.groupKey)
                 put("posted_at", effectivePostedAt)
                 put("is_ongoing", if (record.isOngoing) 1 else 0)

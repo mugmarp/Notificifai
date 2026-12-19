@@ -61,14 +61,12 @@ class NotificationCaptureService : NotificationListenerService() {
     private val seenLock = Any()
 
     private fun markSeenIfNewOrChanged(key: String, record: NotificationRecord, seed: Boolean): Boolean {
-        val hash = listOf(
-            record.title,
-            record.body,
-            record.subText,
-            record.sender,
-            record.conversationTitle,
-            record.actions,
-        ).hashCode()
+        var hash = record.title.hashCode()
+        hash = 31 * hash + record.body.hashCode()
+        hash = 31 * hash + (record.subText?.hashCode() ?: 0)
+        hash = 31 * hash + (record.sender?.hashCode() ?: 0)
+        hash = 31 * hash + (record.conversationTitle?.hashCode() ?: 0)
+        hash = 31 * hash + record.actions.hashCode()
         synchronized(seenLock) {
             val previous = seenContent[key]
             seenContent[key] = hash
@@ -155,6 +153,7 @@ class NotificationCaptureService : NotificationListenerService() {
         try {
             db.saveSync(record, preserveReadState = seed)
         } catch (e: Exception) {
+            android.util.Log.w("NoticifaiCapture", "Capture save failed: ${e.javaClass.simpleName}")
             synchronized(seenLock) { seenContent.remove(sbn.key) }
             return
         }

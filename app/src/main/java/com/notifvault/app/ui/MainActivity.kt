@@ -75,7 +75,12 @@ import com.notifvault.app.ui.screens.AnalyticsScreen
 import com.notifvault.app.ui.screens.AppRulesScreen
 import com.notifvault.app.ui.screens.HistoryScreen
 import com.notifvault.app.ui.screens.LockScreen
+import com.notifvault.app.ui.screens.SettingsAppearanceScreen
+import com.notifvault.app.ui.screens.SettingsCaptureScreen
+import com.notifvault.app.ui.screens.SettingsPrivacyScreen
+import com.notifvault.app.ui.screens.SettingsRoute
 import com.notifvault.app.ui.screens.SettingsScreen
+import com.notifvault.app.ui.screens.SettingsStorageScreen
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import com.notifvault.app.ui.theme.NotificationVaultTheme
 import com.notifvault.app.util.Exporter
@@ -277,7 +282,10 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                     tonalElevation = 0.dp,
                 ) {
                     Tab.entries.forEach { tab ->
-                        val selected = currentRoute?.hierarchy?.any { it.route == tab.route } == true
+                        val selected = currentRoute?.hierarchy?.any { dest ->
+                            dest.route == tab.route ||
+                                (tab == Tab.Settings && dest.route?.startsWith("${Tab.Settings.route}/") == true)
+                        } == true
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
@@ -361,8 +369,52 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                 composable(Tab.Settings.route) {
                     SettingsScreen(
                         viewModel = viewModel,
+                        accessGranted = accessGranted,
+                        onOpenCapture = { navController.navigate(SettingsRoute.CAPTURE) },
+                        onOpenPrivacy = { navController.navigate(SettingsRoute.PRIVACY) },
+                        onOpenStorage = { navController.navigate(SettingsRoute.STORAGE) },
+                        onOpenAppearance = { navController.navigate(SettingsRoute.APPEARANCE) },
+                    )
+                }
+                composable(SettingsRoute.CAPTURE) {
+                    SettingsCaptureScreen(
+                        viewModel = viewModel,
+                        accessGranted = accessGranted,
+                        onGrantAccess = {
+                            pendingExternalFlow = true
+                            runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
+                                .onFailure { context.startActivity(NotificationAccess.appSettingsIntent(context)) }
+                        },
+                        onOpenApps = {
+                            navController.navigate(Tab.Apps.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(SettingsRoute.PRIVACY) {
+                    SettingsPrivacyScreen(
+                        viewModel = viewModel,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(SettingsRoute.STORAGE) {
+                    SettingsStorageScreen(
+                        viewModel = viewModel,
                         onExportCsv = { startExport(Exporter.Format.CSV) },
                         onExportJson = { startExport(Exporter.Format.JSON) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(SettingsRoute.APPEARANCE) {
+                    SettingsAppearanceScreen(
+                        viewModel = viewModel,
+                        onBack = { navController.popBackStack() },
                     )
                 }
             }

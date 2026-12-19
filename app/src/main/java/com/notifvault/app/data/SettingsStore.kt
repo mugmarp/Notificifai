@@ -20,6 +20,11 @@ class SettingsStore private constructor(context: Context) {
     @Volatile
     private var rulesCache: Map<String, TrackMode>? = null
 
+    private val ignoreKeywordsLock = Any()
+
+    @Volatile
+    private var ignoreKeywordsLowerCache: List<String>? = null
+
     // ---------------------------------------------------------------- capture
 
     /** Master switch. When false nothing is captured at all. */
@@ -71,15 +76,40 @@ class SettingsStore private constructor(context: Context) {
      * Keywords that cause a notification to be dropped before it is stored.
      * Compared case-insensitively against the full text of the notification.
      */
+    private fun loadIgnoreKeywordsLowerLocked(): List<String> {
+        ignoreKeywordsLowerCache?.let { return it }
+        val normalized = (prefs.getStringSet(KEY_IGNORE_KEYWORDS, emptySet()) ?: emptySet())
+            .asSequence()
+            .filter { it.isNotBlank() }
+            .map { it.lowercase() }
+            .distinct()
+            .toList()
+        ignoreKeywordsLowerCache = normalized
+        return normalized
+    }
+
     var ignoreKeywords: Set<String>
         get() = prefs.getStringSet(KEY_IGNORE_KEYWORDS, emptySet())?.toSet().orEmpty()
-        set(value) = prefs.edit().putStringSet(KEY_IGNORE_KEYWORDS, value).apply()
+        set(value) {
+            synchronized(ignoreKeywordsLock) {
+                val copy = value.toSet()
+                ignoreKeywordsLowerCache = copy
+                    .asSequence()
+                    .filter { it.isNotBlank() }
+                    .map { it.lowercase() }
+                    .distinct()
+                    .toList()
+                prefs.edit().putStringSet(KEY_IGNORE_KEYWORDS, copy).apply()
+            }
+        }
 
     fun isIgnored(record: NotificationRecord): Boolean {
-        val keywords = ignoreKeywords
+        val keywords = ignoreKeywordsLowerCache ?: synchronized(ignoreKeywordsLock) {
+            loadIgnoreKeywordsLowerLocked()
+        }
         if (keywords.isEmpty()) return false
         val haystack = record.searchableText().lowercase()
-        return keywords.any { it.isNotBlank() && haystack.contains(it.lowercase()) }
+        return keywords.any { haystack.contains(it) }
     }
 
     /** Apps whose notifications are still captured but hidden from the main list. */

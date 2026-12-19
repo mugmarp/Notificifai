@@ -60,6 +60,7 @@ import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import com.notifvault.app.util.NotificationClassifier
 import com.notifvault.app.util.ScamAssessment
 import com.notifvault.app.util.ScamRisk
+import com.notifvault.app.util.SignalKind
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -261,7 +262,12 @@ internal fun DetailSheet(
                             .filter { it.isNotBlank() }
                             .joinToString("\n")
                             .ifBlank { record.appLabel }
-                        copyToClipboard(context, record.appLabel, copyText)
+                        copyToClipboard(
+                            context = context,
+                            label = record.appLabel,
+                            text = copyText,
+                            sensitive = otp != null || signalKind == SignalKind.SECURITY,
+                        )
                         Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                     },
                 )

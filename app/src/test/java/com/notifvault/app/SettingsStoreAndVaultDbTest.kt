@@ -78,6 +78,11 @@ class SettingsStoreAndVaultDbTest {
         settings.ignoreKeywords = setOf("promo", "OTP")
         assertTrue(settings.isIgnored(record("k1", body = "Your otp is 9999")))
         assertFalse(settings.isIgnored(record("k2", body = "Dinner at 7?")))
+        settings.ignoreKeywords = setOf("flash sale")
+        assertFalse(settings.isIgnored(record("k1", body = "Your otp is 9999")))
+        assertTrue(settings.isIgnored(record("k3", body = "FLASH SALE ends soon")))
+        settings.ignoreKeywords = emptySet()
+        assertFalse(settings.isIgnored(record("k3", body = "FLASH SALE ends soon")))
 
         settings.quietHoursEnabled = true
         settings.quietStartMinutes = 22 * 60

@@ -254,18 +254,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             val excluded = settings.hiddenPackages
             val trusted = settings.trustedSenders
             _analytics.value = withContext(Dispatchers.IO) {
-                val rawDaily = db.dailyCounts(since, now, excluded).toMap()
                 val zone = java.time.ZoneId.systemDefault()
                 val endDate = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
                 val startDate = endDate.minusDays((days - 1).coerceAtLeast(0).toLong())
-                val filledDaily = buildList {
-                    var cursor = startDate
-                    while (!cursor.isAfter(endDate)) {
-                        val key = cursor.toString()
-                        add(key to (rawDaily[key] ?: 0))
-                        cursor = cursor.plusDays(1)
-                    }
-                }
                 val windowRecords = db.exportMatching(
                     HistoryFilter(
                         excludedPackages = excluded,
@@ -275,16 +266,49 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 val signalMap = SignalKind.entries.associateWith { 0 }.toMutableMap()
                 val weekdayCounts = mutableMapOf<java.time.DayOfWeek, Int>()
+                val hourly = IntArray(24)
+                val rawDaily = mutableMapOf<String, Int>()
+                val appCounts = mutableMapOf<String, Int>()
+                val appLabels = mutableMapOf<String, String>()
                 var quiet = 0
                 var flagged = 0
+
                 windowRecords.forEach { rec ->
                     val kind = NotificationClassifier.classify(rec)
                     signalMap[kind] = (signalMap[kind] ?: 0) + 1
                     if (rec.duringQuietHours) quiet++
                     if (NotificationClassifier.assessRisk(rec, trusted).isFlagged) flagged++
-                    val dow = java.time.Instant.ofEpochMilli(rec.postedAt).atZone(zone).dayOfWeek
+
+                    val zoned = java.time.Instant.ofEpochMilli(rec.postedAt).atZone(zone)
+                    hourly[zoned.hour]++
+                    val dayKey = zoned.toLocalDate().toString()
+                    rawDaily[dayKey] = (rawDaily[dayKey] ?: 0) + 1
+                    val dow = zoned.dayOfWeek
                     weekdayCounts[dow] = (weekdayCounts[dow] ?: 0) + 1
+
+                    appCounts[rec.packageName] = (appCounts[rec.packageName] ?: 0) + 1
+                    if (rec.appLabel.isNotBlank()) {
+                        val existing = appLabels[rec.packageName]
+                        if (existing == null || rec.appLabel > existing) {
+                            appLabels[rec.packageName] = rec.appLabel
+                        }
+                    }
                 }
+
+                val filledDaily = buildList {
+                    var cursor = startDate
+                    while (!cursor.isAfter(endDate)) {
+                        val key = cursor.toString()
+                        add(key to (rawDaily[key] ?: 0))
+                        cursor = cursor.plusDays(1)
+                    }
+                }
+                val topApps = appCounts.entries
+                    .sortedByDescending { it.value }
+                    .take(20)
+                    .map { (pkg, count) ->
+                        AppCount(pkg, appLabels[pkg] ?: pkg, count)
+                    }
                 val topWeekday = weekdayCounts.maxByOrNull { it.value }
                 val busiestWeekday = topWeekday?.key?.getDisplayName(
                     java.time.format.TextStyle.SHORT,
@@ -292,9 +316,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 AnalyticsState(
                     windowDays = days,
-                    topApps = db.topApps(since, excludedPackages = excluded, until = now),
-                    activeAppCount = db.distinctAppCount(since, excluded, until = now),
-                    hourly = db.hourlyHistogram(since, excluded, until = now),
+                    topApps = topApps,
+                    activeAppCount = appCounts.size,
+                    hourly = hourly,
                     daily = filledDaily,
                     totalInWindow = windowRecords.size,
                     signalCounts = signalMap,
@@ -503,6 +527,14 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             current - appKey
         }
+    }
+
+    fun removeTrustedKey(key: String) = update {
+        settings.trustedSenders = settings.trustedSenders - key
+    }
+
+    fun clearTrustedSenders() = update {
+        settings.trustedSenders = emptySet()
     }
 
     fun setAppLockEnabled(value: Boolean) = update { settings.appLockEnabled = value }

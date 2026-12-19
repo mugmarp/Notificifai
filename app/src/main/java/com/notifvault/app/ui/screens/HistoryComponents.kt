@@ -467,7 +467,7 @@ private val senderAvatarTints = listOf(
     Color(0xFF2B4162),
     Color(0xFF3E456B),
     Color(0xFF5A3D5C),
-    Color(0xFF6B3D1E),
+    Color(0xFF1E4E68),
 )
 
 @Composable
