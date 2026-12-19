@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.WarningAmber
@@ -76,6 +77,7 @@ internal fun FilterChipRow(
     onToggleMessages: () -> Unit,
     onTogglePromos: () -> Unit,
     onToggleFlagged: () -> Unit,
+    onToggleRevoked: () -> Unit,
     onToggleHideQuiet: () -> Unit,
     onOpenApps: () -> Unit,
     onOpenDates: () -> Unit,
@@ -117,6 +119,13 @@ internal fun FilterChipRow(
             icon = Icons.Filled.WarningAmber,
             onClick = onToggleFlagged,
             testTag = "filter_flagged",
+        )
+        HistoryPillChip(
+            selected = filter.onlyRevoked,
+            label = "Recovered",
+            icon = Icons.Filled.RestoreFromTrash,
+            onClick = onToggleRevoked,
+            testTag = "filter_revoked",
         )
         HistoryPillChip(
             selected = filter.signalKind == SignalKind.PROMO,
@@ -402,6 +411,15 @@ internal fun NotificationRow(
                                 content = colors.dangerContent,
                                 borderColor = colors.dangerBorder,
                                 modifier = Modifier.testTag("scam_badge_${record.id}"),
+                            )
+                        }
+                        if (record.wasRevoked) {
+                            Pill(
+                                text = "Removed",
+                                container = colors.limeTintSurface,
+                                content = colors.limeTintContent,
+                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                modifier = Modifier.testTag("revoked_badge_${record.id}"),
                             )
                         }
                         if (record.appLabel != (record.sender ?: record.conversationTitle)) {

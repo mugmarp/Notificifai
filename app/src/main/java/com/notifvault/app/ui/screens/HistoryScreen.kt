@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
@@ -78,6 +79,7 @@ fun HistoryScreen(
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val matchCount by viewModel.matchCount.collectAsStateWithLifecycle()
     val todayCount by viewModel.todayCount.collectAsStateWithLifecycle()
+    val revokedCount by viewModel.revokedCount.collectAsStateWithLifecycle()
     val hasMore by viewModel.hasMore.collectAsStateWithLifecycle()
     val paging by viewModel.paging.collectAsStateWithLifecycle()
     val activeDateLabel by viewModel.activeDateLabel.collectAsStateWithLifecycle()
@@ -88,6 +90,7 @@ fun HistoryScreen(
     var searchText by rememberSaveable { mutableStateOf(filter.text) }
     var showAppFilter by remember { mutableStateOf(false) }
     var showDateFilter by remember { mutableStateOf(false) }
+    var showAskSheet by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<NotificationRecord?>(null) }
     var confirmClearAll by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -249,6 +252,32 @@ fun HistoryScreen(
                 placeholder = "Search notifications, senders, apps",
                 testTag = "history_search_input",
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                trailingAction = {
+                    IconButton(
+                        onClick = { showAskSheet = true },
+                        modifier = Modifier.testTag("ask_noticifai_button"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.limeTintSurface, RoundedCornerShape(10.dp))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                                    RoundedCornerShape(10.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = "Ask Noticifai",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                },
             )
 
             FilterChipRow(
@@ -264,6 +293,7 @@ fun HistoryScreen(
                 onToggleMessages = { viewModel.toggleSignalFilter(SignalKind.MESSAGE) },
                 onTogglePromos = { viewModel.toggleSignalFilter(SignalKind.PROMO) },
                 onToggleFlagged = { viewModel.setOnlyFlagged(!filter.onlyFlagged) },
+                onToggleRevoked = { viewModel.setOnlyRevoked(!filter.onlyRevoked) },
                 onToggleHideQuiet = { viewModel.setHideQuietHours(!filter.hideQuietHours) },
                 onOpenApps = { showAppFilter = true },
                 onOpenDates = { showDateFilter = true },
@@ -318,6 +348,16 @@ fun HistoryScreen(
                             filterActive = filter.isActive,
                             modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
                         )
+                    }
+
+                    if (revokedCount > 0 && !filter.isActive) {
+                        item(key = "recoveredBanner") {
+                            RecoveredMessagesCard(
+                                count = revokedCount,
+                                onClick = { viewModel.showRevokedOnly() },
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                        }
                     }
 
                     itemsIndexed(
@@ -444,6 +484,20 @@ fun HistoryScreen(
         )
     }
 
+    if (showAskSheet) {
+        AskSheet(
+            onAsk = { viewModel.askOffline(it) },
+            onOpenRecord = { rec ->
+                showAskSheet = false
+                detail = rec
+            },
+            onApplyFilter = { suggested, dateLabel ->
+                viewModel.applyAssistantFilter(suggested, dateLabel)
+            },
+            onDismiss = { showAskSheet = false },
+        )
+    }
+
     if (confirmClearAll) {
         ConfirmClearAllSheet(
             totalStored = settings.totalStored,
@@ -457,7 +511,10 @@ fun HistoryScreen(
 
     LaunchedEffect(visibleRecords) {
         val open = detail ?: return@LaunchedEffect
-        detail = visibleRecords.firstOrNull { it.id == open.id }
+        val refreshed = visibleRecords.firstOrNull { it.id == open.id }
+        if (refreshed != null) {
+            detail = refreshed
+        }
     }
 }
 

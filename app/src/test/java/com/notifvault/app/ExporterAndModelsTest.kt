@@ -28,6 +28,8 @@ class ExporterAndModelsTest {
         postedAt = 1_700_000_000_000L,
         isRead = false,
         starred = true,
+        wasRevoked = true,
+        revokedAt = 1_700_000_050_000L,
     )
 
     @Test
@@ -48,6 +50,8 @@ class ExporterAndModelsTest {
         assertTrue(json.contains("\"generator\": \"Noticifai\""))
         assertTrue(json.contains("\"body\": \"Hello \\\"world\\\"\\nLine 2\\\\path\\t!\""))
         assertTrue(json.contains("\"starred\": true"))
+        assertTrue(json.contains("\"was_revoked\": true"))
+        assertTrue(json.contains("\"revoked_at\":"))
         assertTrue(Exporter.fileName(Exporter.Format.CSV).startsWith("noticifai-"))
     }
 
@@ -57,6 +61,7 @@ class ExporterAndModelsTest {
         assertFalse(defaultFilter.isActive)
         assertTrue(defaultFilter.copy(text = "otp").isActive)
         assertTrue(defaultFilter.copy(onlyUnread = true).isActive)
+        assertTrue(defaultFilter.copy(onlyRevoked = true).isActive)
     }
 
     @Test

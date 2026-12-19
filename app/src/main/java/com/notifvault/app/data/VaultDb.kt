@@ -73,7 +73,9 @@ class VaultDb private constructor(
                 remote_inputs    INTEGER NOT NULL DEFAULT 0,
                 during_quiet     INTEGER NOT NULL DEFAULT 0,
                 is_read          INTEGER NOT NULL DEFAULT 0,
-                starred          INTEGER NOT NULL DEFAULT 0
+                starred          INTEGER NOT NULL DEFAULT 0,
+                was_revoked      INTEGER NOT NULL DEFAULT 0,
+                revoked_at       INTEGER
             )
             """.trimIndent(),
         )
@@ -82,11 +84,15 @@ class VaultDb private constructor(
         db.execSQL("CREATE INDEX idx_posted_at ON $TABLE (posted_at DESC)")
         db.execSQL("CREATE INDEX idx_package ON $TABLE (package_name, posted_at DESC)")
         db.execSQL("CREATE INDEX idx_starred ON $TABLE (starred, posted_at DESC)")
+        db.execSQL("CREATE INDEX idx_revoked ON $TABLE (was_revoked, posted_at DESC)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // v1 is the first shipped schema, so there is nothing to migrate yet.
-        // Future versions add ALTER TABLE statements here.
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE $TABLE ADD COLUMN was_revoked INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE $TABLE ADD COLUMN revoked_at INTEGER")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_revoked ON $TABLE (was_revoked, posted_at DESC)")
+        }
     }
 
     // ------------------------------------------------------------------ write
@@ -126,9 +132,11 @@ class VaultDb private constructor(
             var oldSender: String? = null
             var oldRead = 0
             var oldStarred = 0
+            var oldWasRevoked = 0
+            var oldRevokedAt: Long? = null
 
             db.rawQuery(
-                "SELECT id, title, body, sender, is_read, starred FROM $TABLE WHERE sbn_key = ? LIMIT 1",
+                "SELECT id, title, body, sender, is_read, starred, was_revoked, revoked_at FROM $TABLE WHERE sbn_key = ? LIMIT 1",
                 arrayOf(record.key),
             ).use { c ->
                 if (c.moveToFirst()) {
@@ -138,17 +146,31 @@ class VaultDb private constructor(
                     oldSender = crypto.decrypt(if (c.isNull(3)) null else c.getString(3))
                     oldRead = c.getInt(4)
                     oldStarred = c.getInt(5)
+                    oldWasRevoked = c.getInt(6)
+                    oldRevokedAt = if (c.isNull(7)) null else c.getLong(7)
                 }
             }
+
+            // If a messaging app replaces a real message with a "This message was deleted"
+            // placeholder under the same notification key, keep the original captured text
+            // and flag the row as recovered so the user does not lose what was sent.
+            val incomingIsDeletionNotice = existingId != null &&
+                isDeletionPlaceholder(record.body) &&
+                !oldBody.isNullOrBlank() &&
+                !isDeletionPlaceholder(oldBody.orEmpty())
+
+            val effectiveTitle = if (incomingIsDeletionNotice && !oldTitle.isNullOrBlank()) oldTitle.orEmpty() else record.title
+            val effectiveBody = if (incomingIsDeletionNotice) oldBody.orEmpty() else record.body
+            val effectiveSender = if (incomingIsDeletionNotice && oldSender != null) oldSender else record.sender
 
             val values = ContentValues().apply {
                 put("sbn_key", record.key)
                 put("package_name", record.packageName)
                 put("app_label", record.appLabel)
-                put("title", crypto.encrypt(record.title).orEmpty())
-                put("body", crypto.encrypt(record.body).orEmpty())
+                put("title", crypto.encrypt(effectiveTitle).orEmpty())
+                put("body", crypto.encrypt(effectiveBody).orEmpty())
                 put("sub_text", crypto.encrypt(record.subText))
-                put("sender", crypto.encrypt(record.sender))
+                put("sender", crypto.encrypt(effectiveSender))
                 put("conversation", crypto.encrypt(record.conversationTitle))
                 put("group_key", record.groupKey)
                 put("posted_at", record.postedAt)
@@ -166,11 +188,13 @@ class VaultDb private constructor(
             if (id == null) {
                 values.put("is_read", if (record.isRead) 1 else 0)
                 values.put("starred", if (record.starred) 1 else 0)
+                values.put("was_revoked", if (record.wasRevoked) 1 else 0)
+                if (record.revokedAt != null) values.put("revoked_at", record.revokedAt)
                 db.insertOrThrow(TABLE, null, values)
             } else {
-                val contentChanged = oldTitle != record.title ||
-                    oldBody != record.body ||
-                    oldSender != record.sender
+                val contentChanged = oldTitle != effectiveTitle ||
+                    oldBody != effectiveBody ||
+                    oldSender != effectiveSender
                 val keepRead = if (preserveReadState || !contentChanged) {
                     oldRead
                 } else {
@@ -178,6 +202,11 @@ class VaultDb private constructor(
                 }
                 values.put("is_read", keepRead)
                 values.put("starred", oldStarred)
+                val nowRevoked = oldWasRevoked == 1 || incomingIsDeletionNotice || record.wasRevoked
+                values.put("was_revoked", if (nowRevoked) 1 else 0)
+                val revokedTimestamp = oldRevokedAt
+                    ?: if (incomingIsDeletionNotice) System.currentTimeMillis() else record.revokedAt
+                if (revokedTimestamp != null) values.put("revoked_at", revokedTimestamp)
                 db.update(TABLE, values, "id = ?", arrayOf(id.toString()))
             }
 
@@ -214,6 +243,25 @@ class VaultDb private constructor(
                 writableDatabase.update(TABLE, values, "sbn_key = ?", arrayOf(sbnKey))
                 touch()
             } catch (e: Exception) { /* ignore */ }
+        }
+    }
+
+    /**
+     * Marks a notification as removed/revoked by its owning app (e.g. unsent message
+     * or app-initiated cancellation) while preserving its originally captured content.
+     */
+    fun markRevokedForKey(sbnKey: String, revokedAt: Long = System.currentTimeMillis()) {
+        runWriteSync {
+            try {
+                writableDatabase.execSQL(
+                    "UPDATE $TABLE SET is_read = 1, was_revoked = 1, " +
+                        "revoked_at = COALESCE(revoked_at, ?) WHERE sbn_key = ?",
+                    arrayOf<Any>(revokedAt, sbnKey),
+                )
+                touch()
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "markRevokedForKey failed", e)
+            }
         }
     }
 
@@ -505,6 +553,7 @@ class VaultDb private constructor(
         if (filter.onlyUnread) where += "is_read = 0"
         if (filter.onlyStarred) where += "starred = 1"
         if (filter.hideQuietHours) where += "during_quiet = 0"
+        if (filter.onlyRevoked) where += "was_revoked = 1"
 
         return where to args
     }
@@ -622,6 +671,15 @@ class VaultDb private constructor(
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
     }
 
+    /** Count of notifications removed/revoked by their owning app (excluding hidden apps). */
+    fun revokedCount(excludedPackages: Set<String> = emptySet()): Int {
+        val (exclSql, exclArgs) = excludedClause(excludedPackages)
+        return readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE WHERE was_revoked = 1$exclSql",
+            exclArgs.toTypedArray(),
+        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    }
+
     /** Every record matching [filter], oldest first - used by the exporters. */
     fun exportMatching(filter: HistoryFilter): List<NotificationRecord> {
         val (where, args) = buildNonTextWhere(filter)
@@ -669,6 +727,8 @@ class VaultDb private constructor(
         duringQuietHours = getInt(getColumnIndexOrThrow("during_quiet")) == 1,
         isRead = getInt(getColumnIndexOrThrow("is_read")) == 1,
         starred = getInt(getColumnIndexOrThrow("starred")) == 1,
+        wasRevoked = getInt(getColumnIndexOrThrow("was_revoked")) == 1,
+        revokedAt = getColumnIndexOrThrow("revoked_at").let { if (isNull(it)) null else getLong(it) },
     )
 
     private fun Cursor.nullableString(column: String): String? {
@@ -679,8 +739,21 @@ class VaultDb private constructor(
     companion object {
         private const val TAG = "VaultDb"
         private const val DB_NAME = "notification_vault.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE = "notifications"
+
+        private val deletionPlaceholders = listOf(
+            "this message was deleted",
+            "you deleted this message",
+            "message deleted",
+            "unsent a message",
+            "message was removed",
+        )
+
+        internal fun isDeletionPlaceholder(text: String): Boolean {
+            val normalized = text.trim().lowercase()
+            return normalized.isNotEmpty() && deletionPlaceholders.any { it in normalized }
+        }
 
         /** Rows fetched per History page; the screen loads more on scroll. */
         const val PAGE_SIZE = 300

@@ -13,6 +13,8 @@ import com.notifvault.app.data.SettingsStore
 import com.notifvault.app.data.TrackMode
 import com.notifvault.app.data.VaultDb
 import com.notifvault.app.service.CaptureBus
+import com.notifvault.app.util.AssistantAnswer
+import com.notifvault.app.util.LocalAssistant
 import com.notifvault.app.util.NotificationClassifier
 import com.notifvault.app.util.PinHasher
 import com.notifvault.app.util.SignalKind
@@ -93,6 +95,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             reloadFirstPage()
             refreshTodayCount()
+            refreshRevokedCount()
         }
         viewModelScope.launch {
             // The capture service bumps the revision on every write. Re-read the
@@ -104,6 +107,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 val count = withContext(Dispatchers.IO) { db.countAll() }
                 _settingsState.value = _settingsState.value.copy(totalStored = count)
                 refreshTodayCount()
+                refreshRevokedCount()
             }
         }
         viewModelScope.launch {
@@ -134,6 +138,17 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         val excluded = settings.hiddenPackages
         _todayCount.value = withContext(Dispatchers.IO) {
             db.countBetween(startOfToday, now, excluded)
+        }
+    }
+
+    private val _revokedCount = MutableStateFlow(0)
+    /** Notifications removed by their app or replaced with a deletion placeholder. */
+    val revokedCount: StateFlow<Int> = _revokedCount.asStateFlow()
+
+    private suspend fun refreshRevokedCount() {
+        val excluded = settings.hiddenPackages
+        _revokedCount.value = withContext(Dispatchers.IO) {
+            db.revokedCount(excluded)
         }
     }
 
@@ -223,6 +238,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         refreshTodayCount()
+        refreshRevokedCount()
     }
 
     fun refreshSettings() {
@@ -341,6 +357,20 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _filter.value = _filter.value.copy(onlyFlagged = value)
     }
 
+    fun setOnlyRevoked(value: Boolean) {
+        _filter.value = _filter.value.copy(onlyRevoked = value)
+    }
+
+    fun showRevokedOnly() {
+        _activeDateLabel.value = null
+        _filter.value = HistoryFilter(
+            excludedPackages = settings.hiddenPackages,
+            trustedSenders = settings.trustedSenders,
+            onlyRevoked = true,
+        )
+        _filterJumpEvent.value = _filterJumpEvent.value + 1
+    }
+
     fun showFlaggedOnly(windowDays: Int? = null) {
         val now = System.currentTimeMillis()
         val from = windowDays?.let { now - it * 24L * 60L * 60L * 1000L }
@@ -354,6 +384,26 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             onlyFlagged = true,
         )
         _filterJumpEvent.value = _filterJumpEvent.value + 1
+    }
+
+    fun applyAssistantFilter(filter: HistoryFilter, dateLabel: String?) {
+        _activeDateLabel.value = if (filter.from == null) null else dateLabel
+        _filter.value = filter.copy(
+            excludedPackages = settings.hiddenPackages,
+            trustedSenders = settings.trustedSenders,
+        )
+        _filterJumpEvent.value = _filterJumpEvent.value + 1
+    }
+
+    suspend fun askOffline(query: String): AssistantAnswer = withContext(Dispatchers.IO) {
+        val allRecords = db.exportMatching(
+            HistoryFilter(excludedPackages = settings.hiddenPackages),
+        )
+        LocalAssistant.answer(
+            query = query,
+            records = allRecords,
+            trustedSenders = settings.trustedSenders,
+        )
     }
 
     fun clearFilter() {

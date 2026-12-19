@@ -50,6 +50,8 @@ data class NotificationRecord(
     val duringQuietHours: Boolean = false,
     val isRead: Boolean = false,
     val starred: Boolean = false,
+    val wasRevoked: Boolean = false,
+    val revokedAt: Long? = null,
 ) {
     /** One-line summary used in the timeline and in exports. */
     fun searchableText(): String = buildString {
@@ -74,12 +76,13 @@ data class HistoryFilter(
     val hideQuietHours: Boolean = false,
     val signalKind: com.notifvault.app.util.SignalKind? = null,
     val onlyFlagged: Boolean = false,
+    val onlyRevoked: Boolean = false,
     val trustedSenders: Set<String> = emptySet(),
 ) {
     val isActive: Boolean
         get() = text.isNotBlank() || packages.isNotEmpty() || from != null ||
             to != null || onlyUnread || onlyStarred || hideQuietHours ||
-            signalKind != null || onlyFlagged
+            signalKind != null || onlyFlagged || onlyRevoked
 }
 
 /** A row in the "which apps notify me the most" report. */

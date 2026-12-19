@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -149,6 +150,10 @@ internal fun DetailSheet(
                     isAppTrusted = scamAssessment.isAppTrusted,
                     onUntrust = onUntrustSender,
                 )
+            }
+
+            if (record.wasRevoked) {
+                RevokedBanner(revokedAt = record.revokedAt)
             }
 
             Surface(
@@ -438,6 +443,50 @@ private fun TrustedSenderBanner(
                 modifier = Modifier.testTag("untrust_sender_button"),
             ) {
                 Text("Re-check")
+            }
+        }
+    }
+}
+
+@Composable
+private fun RevokedBanner(revokedAt: Long?) {
+    val colors = LocalNoticifaiColors.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("revoked_detail_banner"),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.limeTintSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.RestoreFromTrash,
+                contentDescription = null,
+                tint = colors.limeTintContent,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(18.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Removed by app",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.limeTintContent,
+                )
+                val timestamp = revokedAt?.let { "Cleared ${TimeFormat.full(it)}. " }.orEmpty()
+                Text(
+                    text = "${timestamp}Original message was kept locally before the app removed or replaced it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

@@ -241,4 +241,51 @@ class SettingsStoreAndVaultDbTest {
         val afterTrust = db.query(HistoryFilter(onlyFlagged = true, trustedSenders = setOf(trustKey)))
         assertTrue(afterTrust.isEmpty())
     }
+
+    @Test
+    fun `revoked recovery preserves original message, keeps first timestamp, and excludes hidden apps`() {
+        val now = System.currentTimeMillis()
+        db.saveSync(
+            record(
+                key = "msg-1",
+                pkg = "com.chat",
+                sender = "Alice",
+                title = "Alice",
+                body = "Meet me at the pier",
+                postedAt = now - 10_000L,
+            ),
+        )
+        // App overwrites the notification with a deletion placeholder
+        db.saveSync(
+            record(
+                key = "msg-1",
+                pkg = "com.chat",
+                sender = "Alice",
+                title = "Alice",
+                body = "This message was deleted",
+                postedAt = now - 5_000L,
+            ),
+        )
+
+        val afterPlaceholder = db.query(HistoryFilter(onlyRevoked = true))
+        assertEquals(1, afterPlaceholder.size)
+        val recovered = afterPlaceholder.first()
+        assertEquals("Meet me at the pier", recovered.body)
+        assertTrue(recovered.wasRevoked)
+        val firstRevokedAt = recovered.revokedAt
+        assertTrue(firstRevokedAt != null)
+
+        // Subsequent app-cancel event keeps the original revokedAt timestamp
+        db.markRevokedForKey("msg-1", now + 60_000L)
+        db.sweep(retentionDays = 0, maxStored = 0, now = now + 60_000L)
+        val afterCancel = db.query(HistoryFilter(onlyRevoked = true)).first()
+        assertEquals(firstRevokedAt, afterCancel.revokedAt)
+
+        // Hidden app revoked notification is excluded from revokedCount
+        db.saveSync(record(key = "hid-msg", pkg = "com.hidden", body = "Secret", postedAt = now))
+        db.markRevokedForKey("hid-msg", now)
+        db.sweep(retentionDays = 0, maxStored = 0, now = now + 1_000L)
+        assertEquals(1, db.revokedCount(excludedPackages = setOf("com.hidden")))
+        assertEquals(2, db.revokedCount(excludedPackages = emptySet()))
+    }
 }

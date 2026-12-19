@@ -118,17 +118,16 @@ class NotificationCaptureService : NotificationListenerService() {
         sbn ?: return
         // Only a deliberate interaction or app withdrawal means the user dealt with it.
         // Dismissals (REASON_CANCEL / REASON_CANCEL_ALL) and expirations (REASON_TIMEOUT)
-        // leave the notification unread so it remains visible in the Unread filter.
-        val dealtWith = when (reason) {
-            REASON_CLICK,
+        when (reason) {
+            REASON_CLICK -> scope.launch {
+                try { db.setReadForKey(sbn.key, true) } catch (e: Exception) { }
+            }
             REASON_APP_CANCEL,
             REASON_APP_CANCEL_ALL,
-            -> true
-            else -> false
-        }
-        if (!dealtWith) return
-        scope.launch {
-            try { db.setReadForKey(sbn.key, true) } catch (e: Exception) { }
+            -> scope.launch {
+                try { db.markRevokedForKey(sbn.key, System.currentTimeMillis()) } catch (e: Exception) { }
+            }
+            else -> Unit
         }
     }
 
