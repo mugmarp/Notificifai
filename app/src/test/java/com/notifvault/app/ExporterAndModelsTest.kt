@@ -42,6 +42,26 @@ class ExporterAndModelsTest {
     }
 
     @Test
+    fun `csv export neutralizes spreadsheet formula prefixes`() {
+        val payloads = listOf(
+            "=cmd|'/C calc'!A0",
+            "+SUM(A1:A2)",
+            "-1+2",
+            "@HYPERLINK(\"http://evil.test\")",
+            "\t=1+1",
+            "\r=2+2",
+        )
+        val records = payloads.map { sampleRecord(title = it, body = "ok", sender = null) }
+        val csv = Exporter.render(records, Exporter.Format.CSV)
+        assertTrue(csv.contains("\"'=cmd|'/C calc'!A0\""))
+        assertTrue(csv.contains("\"'+SUM(A1:A2)\""))
+        assertTrue(csv.contains("\"'-1+2\""))
+        assertTrue(csv.contains("\"'@HYPERLINK(\"\"http://evil.test\"\")\""))
+        assertTrue(csv.contains("\"'\t=1+1\""))
+        assertTrue(csv.contains("\"'\r=2+2\""))
+    }
+
+    @Test
     fun `json export escapes special characters and streams utf8`() {
         val out = ByteArrayOutputStream()
         Exporter.writeTo(listOf(sampleRecord()), Exporter.Format.JSON, out)

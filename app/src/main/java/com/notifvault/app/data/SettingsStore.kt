@@ -17,6 +17,9 @@ class SettingsStore private constructor(context: Context) {
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
     private val rulesLock = Any()
 
+    @Volatile
+    private var rulesCache: Map<String, TrackMode>? = null
+
     // ---------------------------------------------------------------- capture
 
     /** Master switch. When false nothing is captured at all. */
@@ -26,16 +29,9 @@ class SettingsStore private constructor(context: Context) {
 
     // ----------------------------------------------------------------- rules
 
-    /** Per-app capture rules, stored as "packageName|TRACK_MODE" strings. */
-    fun modeFor(packageName: String): TrackMode = synchronized(rulesLock) {
-        val raw = prefs.getString(KEY_RULES, null) ?: return@synchronized TrackMode.ALWAYS
-        val prefix = "$packageName|"
-        val hit = raw.split('\n').firstOrNull { it.startsWith(prefix) } ?: return@synchronized TrackMode.ALWAYS
-        TrackMode.fromName(hit.removePrefix(prefix))
-    }
-
-    fun allRules(): Map<String, TrackMode> = synchronized(rulesLock) {
-        (prefs.getString(KEY_RULES, null) ?: "")
+    private fun loadRulesLocked(): Map<String, TrackMode> {
+        rulesCache?.let { return it }
+        val parsed = (prefs.getString(KEY_RULES, null) ?: "")
             .split('\n')
             .filter { it.isNotBlank() }
             .mapNotNull { line ->
@@ -44,11 +40,22 @@ class SettingsStore private constructor(context: Context) {
                 else line.substring(0, idx) to TrackMode.fromName(line.substring(idx + 1))
             }
             .toMap()
+        rulesCache = parsed
+        return parsed
+    }
+
+    /** Per-app capture rules, stored as "packageName|TRACK_MODE" strings. */
+    fun modeFor(packageName: String): TrackMode =
+        (rulesCache ?: synchronized(rulesLock) { loadRulesLocked() })[packageName] ?: TrackMode.ALWAYS
+
+    fun allRules(): Map<String, TrackMode> = synchronized(rulesLock) {
+        loadRulesLocked()
     }
 
     fun setMode(packageName: String, mode: TrackMode) {
         synchronized(rulesLock) {
-            val updated = allRules().toMutableMap().apply { put(packageName, mode) }
+            val updated = loadRulesLocked().toMutableMap().apply { put(packageName, mode) }
+            rulesCache = updated
             writeRules(updated)
         }
     }

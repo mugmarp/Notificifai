@@ -75,11 +75,17 @@ object Exporter {
         }
     }
 
-    /** Quotes a CSV cell, doubling any embedded quotes. */
+    /**
+     * Quotes a CSV cell, doubling embedded quotes and neutralizing leading
+     * formula-trigger characters (=, +, -, @, tab, CR) from untrusted senders.
+     */
     private fun escapeCsv(value: String?): String {
-        val v = value.orEmpty()
-        return "\"" + v.replace("\"", "\"\"") + "\""
+        val raw = value.orEmpty()
+        val safe = if (raw.isNotEmpty() && raw[0] in FORMULA_PREFIXES) "'$raw" else raw
+        return "\"" + safe.replace("\"", "\"\"") + "\""
     }
+
+    private val FORMULA_PREFIXES = charArrayOf('=', '+', '-', '@', '\t', '\r')
 
     // ------------------------------------------------------------------- JSON
 

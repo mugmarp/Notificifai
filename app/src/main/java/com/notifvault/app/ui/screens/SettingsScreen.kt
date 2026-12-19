@@ -48,6 +48,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,10 +92,10 @@ fun SettingsScreen(
     var pendingPinAction by remember { mutableStateOf<PinAuthAction?>(null) }
     var showClearDialog by remember { mutableStateOf(false) }
     var retention by remember(settings.retentionDays) {
-        mutableStateOf(settings.retentionDays.toFloat())
+        mutableFloatStateOf(settings.retentionDays.toFloat())
     }
     var maxCap by remember(settings.maxStored) {
-        mutableStateOf(settings.maxStored.coerceIn(0, 10_000).toFloat())
+        mutableFloatStateOf(settings.maxStored.coerceIn(0, 10_000).toFloat())
     }
 
     Scaffold(
@@ -152,8 +153,8 @@ fun SettingsScreen(
                 ) {
                     Pill(
                         text = "${settings.totalStored} stored",
-                        container = colors.limeTintSurface,
-                        content = colors.limeTintContent,
+                        container = colors.accentTintSurface,
+                        content = colors.accentTintContent,
                         borderColor = colors.hairlineBorder,
                     )
                     Pill(
@@ -169,11 +170,11 @@ fun SettingsScreen(
 
             SectionCard(
                 title = "Appearance",
-                subtitle = "Choose between Noticifai's signature obsidian lime or your wallpaper palette",
+                subtitle = "Choose between Noticifai's signature obsidian orange or your wallpaper palette",
             ) {
                 SettingRow(
                     title = "Wallpaper dynamic colors",
-                    subtitle = "Off uses Noticifai Obsidian & Electric Lime",
+                    subtitle = "Off uses Noticifai Obsidian & Ember Orange",
                     trailing = {
                         Switch(
                             checked = settings.useDynamicColor,
@@ -200,8 +201,8 @@ fun SettingsScreen(
                         Text("Keep for", style = MaterialTheme.typography.bodyLarge)
                         Pill(
                             text = if (snappedDays <= 0) "Forever" else "$snappedDays days",
-                            container = colors.limeTintSurface,
-                            content = colors.limeTintContent,
+                            container = colors.accentTintSurface,
+                            content = colors.accentTintContent,
                         )
                     }
                     // Keep continuous float while dragging so the thumb never stutters; snap on release.
@@ -253,8 +254,8 @@ fun SettingsScreen(
                         Text("Max stored", style = MaterialTheme.typography.bodyLarge)
                         Pill(
                             text = if (snappedCap <= 0) "Unlimited" else "$snappedCap",
-                            container = colors.limeTintSurface,
-                            content = colors.limeTintContent,
+                            container = colors.accentTintSurface,
+                            content = colors.accentTintContent,
                         )
                     }
                     Slider(
@@ -621,8 +622,8 @@ private fun PresetChip(
         shape = CircleShape,
         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = colors.limeTintSurface,
-            selectedLabelColor = colors.limeTintContent,
+            selectedContainerColor = colors.accentTintSurface,
+            selectedLabelColor = colors.accentTintContent,
             containerColor = colors.cardSurfaceElevated,
             labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
@@ -670,8 +671,8 @@ private fun QuietWindowRow(
             }
             Pill(
                 text = "%02d:%02d".format(minutes / 60, minutes % 60),
-                container = colors.limeTintSurface,
-                content = colors.limeTintContent,
+                container = colors.accentTintSurface,
+                content = colors.accentTintContent,
                 borderColor = colors.hairlineBorder,
             )
             Box(
@@ -701,7 +702,7 @@ private fun PinDialog(
 ) {
     var first by remember { mutableStateOf("") }
     var second by remember { mutableStateOf("") }
-    var stage by remember { mutableStateOf(0) } // 0 = choose, 1 = confirm
+    var stage by remember { mutableIntStateOf(0) } // 0 = choose, 1 = confirm
 
     AlertDialog(
         onDismissRequest = onDismiss,

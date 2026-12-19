@@ -133,8 +133,8 @@ internal fun DetailSheet(
                 )
                 Pill(
                     text = signalKind.label,
-                    container = colors.limeTintSurface,
-                    content = colors.limeTintContent,
+                    container = colors.accentTintSurface,
+                    content = colors.accentTintContent,
                     borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                 )
             }
@@ -186,7 +186,7 @@ internal fun DetailSheet(
                     if (otp != null) {
                         Button(
                             onClick = {
-                                copyToClipboard(context, "OTP", otp)
+                                copyToClipboard(context, "OTP", otp, sensitive = true)
                                 Toast.makeText(context, "Copied $otp", Toast.LENGTH_SHORT).show()
                             },
                             shape = CircleShape,
@@ -411,7 +411,7 @@ private fun TrustedSenderBanner(
             .fillMaxWidth()
             .testTag("trusted_sender_banner"),
         shape = RoundedCornerShape(14.dp),
-        color = colors.limeTintSurface,
+        color = colors.accentTintSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
     ) {
         Row(
@@ -429,13 +429,13 @@ private fun TrustedSenderBanner(
                 Icon(
                     imageVector = Icons.Filled.VerifiedUser,
                     contentDescription = null,
-                    tint = colors.limeTintContent,
+                    tint = colors.accentTintContent,
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
                     text = if (isAppTrusted) "App on your safe list" else "Sender on your safe list",
                     style = MaterialTheme.typography.labelMedium,
-                    color = colors.limeTintContent,
+                    color = colors.accentTintContent,
                 )
             }
             TextButton(
@@ -456,7 +456,7 @@ private fun RevokedBanner(revokedAt: Long?) {
             .fillMaxWidth()
             .testTag("revoked_detail_banner"),
         shape = RoundedCornerShape(16.dp),
-        color = colors.limeTintSurface,
+        color = colors.accentTintSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
     ) {
         Row(
@@ -469,7 +469,7 @@ private fun RevokedBanner(revokedAt: Long?) {
             Icon(
                 imageVector = Icons.Filled.RestoreFromTrash,
                 contentDescription = null,
-                tint = colors.limeTintContent,
+                tint = colors.accentTintContent,
                 modifier = Modifier
                     .padding(top = 2.dp)
                     .size(18.dp),
@@ -479,7 +479,7 @@ private fun RevokedBanner(revokedAt: Long?) {
                     text = "Removed by app",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.limeTintContent,
+                    color = colors.accentTintContent,
                 )
                 val timestamp = revokedAt?.let { "Cleared ${TimeFormat.full(it)}. " }.orEmpty()
                 Text(

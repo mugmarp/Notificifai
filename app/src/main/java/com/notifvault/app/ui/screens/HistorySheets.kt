@@ -1,8 +1,11 @@
 package com.notifvault.app.ui.screens
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,7 +56,7 @@ internal fun RecoveredMessagesCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = colors.limeTintSurface,
+        color = colors.accentTintSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
         modifier = modifier
             .fillMaxWidth()
@@ -70,7 +73,7 @@ internal fun RecoveredMessagesCard(
             Icon(
                 imageVector = Icons.Filled.RestoreFromTrash,
                 contentDescription = null,
-                tint = colors.limeTintContent,
+                tint = colors.accentTintContent,
                 modifier = Modifier.size(20.dp),
             )
             Column(
@@ -81,7 +84,7 @@ internal fun RecoveredMessagesCard(
                     text = "$count removed $noun recovered",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.limeTintContent,
+                    color = colors.accentTintContent,
                 )
                 Text(
                     text = "Kept locally after the app cleared or replaced them · Tap to view",
@@ -94,16 +97,32 @@ internal fun RecoveredMessagesCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = colors.limeTintContent,
+                tint = colors.accentTintContent,
                 modifier = Modifier.size(20.dp),
             )
         }
     }
 }
 
-internal fun copyToClipboard(context: Context, label: String, text: String) {
+internal fun copyToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+    sensitive: Boolean = false,
+) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    val clip = ClipData.newPlainText(label, text)
+    if (sensitive) {
+        val key = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ClipDescription.EXTRA_IS_SENSITIVE
+        } else {
+            "android.content.extra.IS_SENSITIVE"
+        }
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(key, true)
+        }
+    }
+    cm.setPrimaryClip(clip)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -162,7 +181,7 @@ internal fun AppFilterSheet(
                         Surface(
                             onClick = { onTogglePackage(pkg) },
                             shape = RoundedCornerShape(14.dp),
-                            color = if (selected) colors.limeTintSurface else colors.cardSurfaceElevated,
+                            color = if (selected) colors.accentTintSurface else colors.cardSurfaceElevated,
                             border = BorderStroke(
                                 1.dp,
                                 if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else colors.hairlineBorder,
@@ -181,7 +200,7 @@ internal fun AppFilterSheet(
                                     text = label,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) colors.limeTintContent else MaterialTheme.colorScheme.onSurface,
+                                    color = if (selected) colors.accentTintContent else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -243,7 +262,7 @@ internal fun DateFilterSheet(
                 Surface(
                     onClick = { onSelectSpan(shortLabel, spanMs) },
                     shape = RoundedCornerShape(14.dp),
-                    color = if (selected) colors.limeTintSurface else colors.cardSurfaceElevated,
+                    color = if (selected) colors.accentTintSurface else colors.cardSurfaceElevated,
                     border = BorderStroke(
                         1.dp,
                         if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else colors.hairlineBorder,
@@ -260,13 +279,13 @@ internal fun DateFilterSheet(
                         Text(
                             text = title,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = if (selected) colors.limeTintContent else MaterialTheme.colorScheme.onSurface,
+                            color = if (selected) colors.accentTintContent else MaterialTheme.colorScheme.onSurface,
                         )
                         if (selected) {
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = null,
-                                tint = colors.limeTintContent,
+                                tint = colors.accentTintContent,
                                 modifier = Modifier.size(18.dp),
                             )
                         }

@@ -245,8 +245,8 @@ private fun AppRuleRow(
         )
         TrackMode.UNREAD_ONLY -> Quad(
             "Unread",
-            colors.limeTintSurface,
-            colors.limeTintContent,
+            colors.accentTintSurface,
+            colors.accentTintContent,
             MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
         )
         TrackMode.NEVER -> Quad(

@@ -3,7 +3,6 @@ package com.notifvault.app.util
 import com.notifvault.app.data.HistoryFilter
 import com.notifvault.app.data.NotificationRecord
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
@@ -68,6 +67,54 @@ object LocalAssistant {
         "notifications", "of", "on", "past", "please", "recent", "search", "send",
         "sent", "show", "that", "the", "this", "to", "what", "which", "with", "all",
     )
+
+    /**
+     * Builds a SQL-friendly pre-filter so Ask Noticifai only loads and decrypts
+     * candidate rows matching the requested time window and boolean intent flags.
+     */
+    fun preFilterFor(
+        query: String,
+        excludedPackages: Set<String> = emptySet(),
+        now: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): HistoryFilter {
+        val raw = query.trim()
+        if (raw.isEmpty()) return HistoryFilter(excludedPackages = excludedPackages)
+
+        val lower = raw.lowercase(Locale.getDefault())
+        val (window, _) = parseTimeWindow(lower, now, zone)
+        return when {
+            revokedIntentRegex.containsMatchIn(lower) -> HistoryFilter(
+                from = window?.from,
+                to = window?.to,
+                excludedPackages = excludedPackages,
+                onlyRevoked = true,
+            )
+            otpIntentRegex.containsMatchIn(lower) || flaggedIntentRegex.containsMatchIn(lower) ->
+                HistoryFilter(
+                    from = window?.from,
+                    to = window?.to,
+                    excludedPackages = excludedPackages,
+                )
+            starredIntentRegex.containsMatchIn(lower) -> HistoryFilter(
+                from = window?.from,
+                to = window?.to,
+                excludedPackages = excludedPackages,
+                onlyStarred = true,
+            )
+            unreadIntentRegex.containsMatchIn(lower) -> HistoryFilter(
+                from = window?.from,
+                to = window?.to,
+                excludedPackages = excludedPackages,
+                onlyUnread = true,
+            )
+            else -> HistoryFilter(
+                from = window?.from,
+                to = window?.to,
+                excludedPackages = excludedPackages,
+            )
+        }
+    }
 
     fun answer(
         query: String,
@@ -397,8 +444,9 @@ object LocalAssistant {
         now: Long,
         zone: ZoneId,
     ): Pair<TimeWindow?, String> {
-        val todayStart = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
-        val yesterdayStart = LocalDate.now(zone).minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val anchorDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val todayStart = anchorDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val yesterdayStart = anchorDate.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val hourMs = 60L * 60L * 1000L
         val dayMs = 24L * hourMs
 

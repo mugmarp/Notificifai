@@ -117,7 +117,7 @@ internal fun AskSheet(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(colors.limeTintSurface, RoundedCornerShape(12.dp))
+                        .background(colors.accentTintSurface, RoundedCornerShape(12.dp))
                         .border(
                             1.dp,
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
@@ -149,8 +149,8 @@ internal fun AskSheet(
                 }
                 Pill(
                     text = "Offline",
-                    container = colors.limeTintSurface,
-                    content = colors.limeTintContent,
+                    container = colors.accentTintSurface,
+                    content = colors.accentTintContent,
                     borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                 )
             }
@@ -195,8 +195,8 @@ internal fun AskSheet(
                         shape = CircleShape,
                         label = { Text(prompt) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colors.limeTintSurface,
-                            selectedLabelColor = colors.limeTintContent,
+                            selectedContainerColor = colors.accentTintSurface,
+                            selectedLabelColor = colors.accentTintContent,
                             containerColor = colors.cardSurfaceElevated,
                             labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
@@ -229,7 +229,7 @@ internal fun AskSheet(
                     AnswerCard(
                         answer = current,
                         onCopyOtp = { code ->
-                            copyToClipboard(context, "OTP", code)
+                            copyToClipboard(context, "OTP", code, sensitive = true)
                             Toast.makeText(context, "Copied $code", Toast.LENGTH_SHORT).show()
                         },
                         onOpenRecord = onOpenRecord,
@@ -313,8 +313,8 @@ private fun AnswerCard(
                         Surface(
                             onClick = { onCopyOtp(otp.code) },
                             shape = RoundedCornerShape(12.dp),
-                            color = colors.limeTintSurface,
-                            contentColor = colors.limeTintContent,
+                            color = colors.accentTintSurface,
+                            contentColor = colors.accentTintContent,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -382,8 +382,8 @@ private fun AnswerCard(
                                         if (rec.wasRevoked) {
                                             Pill(
                                                 text = "Removed",
-                                                container = colors.limeTintSurface,
-                                                content = colors.limeTintContent,
+                                                container = colors.accentTintSurface,
+                                                content = colors.accentTintContent,
                                             )
                                         }
                                     }
@@ -424,12 +424,12 @@ private fun AnswerCard(
                     Text(
                         text = "Show in History",
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.limeTintContent,
+                        color = colors.accentTintContent,
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = null,
-                        tint = colors.limeTintContent,
+                        tint = colors.accentTintContent,
                         modifier = Modifier
                             .padding(start = 6.dp)
                             .size(16.dp),

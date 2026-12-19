@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Live state of the listener connection, so the UI can show a clear banner. */
@@ -30,7 +31,7 @@ object CaptureBus {
     }
 
     fun noteCaptured() {
-        _capturedCount.value = _capturedCount.value + 1
+        _capturedCount.update { it + 1 }
     }
 }
 
@@ -116,6 +117,7 @@ class NotificationCaptureService : NotificationListenerService() {
         reason: Int,
     ) {
         sbn ?: return
+        synchronized(seenLock) { seenContent.remove(sbn.key) }
         // Only a deliberate interaction or app withdrawal means the user dealt with it.
         // Dismissals (REASON_CANCEL / REASON_CANCEL_ALL) and expirations (REASON_TIMEOUT)
         when (reason) {
@@ -150,7 +152,12 @@ class NotificationCaptureService : NotificationListenerService() {
         if (settings.isIgnored(record)) return
         if (!markSeenIfNewOrChanged(sbn.key, record, seed)) return
 
-        try { db.saveSync(record, preserveReadState = seed) } catch (e: Exception) { }
+        try {
+            db.saveSync(record, preserveReadState = seed)
+        } catch (e: Exception) {
+            synchronized(seenLock) { seenContent.remove(sbn.key) }
+            return
+        }
         CaptureBus.noteCaptured()
         maybeSweep()
     }

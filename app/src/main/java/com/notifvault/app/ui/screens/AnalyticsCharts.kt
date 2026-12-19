@@ -29,7 +29,7 @@ import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import com.notifvault.app.util.SignalKind
 
 @Composable
-internal fun LimeProgressBar(
+internal fun AccentProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
     fillColor: Color = MaterialTheme.colorScheme.primary,
@@ -175,7 +175,7 @@ internal fun SignalBreakdown(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                LimeProgressBar(progress = count / safeTotal)
+                AccentProgressBar(progress = count / safeTotal)
             }
         }
     }

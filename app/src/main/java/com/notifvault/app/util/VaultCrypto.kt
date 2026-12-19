@@ -29,6 +29,13 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
     @Volatile
     private var cachedKey: SecretKey? = null
 
+    // Reuse one Cipher instance per thread to avoid repeated JCE provider lookups
+    // during bulk decrypted scans and exports.
+    private val cipherCache = ThreadLocal<Cipher>()
+
+    private fun cipher(): Cipher =
+        cipherCache.get() ?: Cipher.getInstance(TRANSFORMATION).also { cipherCache.set(it) }
+
     private fun key(): SecretKey {
         cachedKey?.let { return it }
         return synchronized(keyLock) {
@@ -39,11 +46,11 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
     fun encrypt(plaintext: String?): String? {
         if (plaintext == null) return null
         if (plaintext.isEmpty()) return ""
-        if (plaintext.startsWith(PREFIX)) return plaintext
         return try {
             encryptOnce(plaintext)
         } catch (e: GeneralSecurityException) {
             cachedKey = null
+            cipherCache.remove()
             try {
                 encryptOnce(plaintext)
             } catch (retryError: GeneralSecurityException) {
@@ -54,10 +61,10 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
     }
 
     private fun encryptOnce(plaintext: String): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val iv = cipher.iv
-        val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val c = cipher()
+        c.init(Cipher.ENCRYPT_MODE, key())
+        val iv = c.iv
+        val encrypted = c.doFinal(plaintext.toByteArray(Charsets.UTF_8))
         val payload = ByteArray(iv.size + encrypted.size)
         System.arraycopy(iv, 0, payload, 0, iv.size)
         System.arraycopy(encrypted, 0, payload, iv.size, encrypted.size)
@@ -72,9 +79,9 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
             if (payload.size <= GCM_IV_BYTES) return ""
             val iv = payload.copyOfRange(0, GCM_IV_BYTES)
             val encrypted = payload.copyOfRange(GCM_IV_BYTES, payload.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            String(cipher.doFinal(encrypted), Charsets.UTF_8)
+            val c = cipher()
+            c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            String(c.doFinal(encrypted), Charsets.UTF_8)
         } catch (e: GeneralSecurityException) {
             ""
         } catch (e: IllegalArgumentException) {

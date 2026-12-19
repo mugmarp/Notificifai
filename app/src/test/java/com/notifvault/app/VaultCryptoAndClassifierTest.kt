@@ -52,6 +52,12 @@ class VaultCryptoAndClassifierTest {
         assertNull(crypto.decrypt(null))
         assertEquals("", crypto.decrypt("enc:v1:not-valid-base64!!!"))
         assertEquals("", crypto.decrypt("enc:v1:AAAA"))
+
+        val spoof = "enc:v1:spoof"
+        val encryptedSpoof = crypto.encrypt(spoof)!!
+        assertNotEquals(spoof, encryptedSpoof)
+        assertTrue(crypto.isEncrypted(encryptedSpoof))
+        assertEquals(spoof, crypto.decrypt(encryptedSpoof))
     }
 
     @Test

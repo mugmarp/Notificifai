@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -94,8 +95,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             reloadFirstPage()
-            refreshTodayCount()
-            refreshRevokedCount()
+            refreshSummaryCounts()
         }
         viewModelScope.launch {
             // The capture service bumps the revision on every write. Re-read the
@@ -104,10 +104,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             // position or discard the pages they had scrolled back through.
             db.revision.drop(1).collect {
                 reloadLock.withLock { reloadLoadedSpan() }
-                val count = withContext(Dispatchers.IO) { db.countAll() }
-                _settingsState.value = _settingsState.value.copy(totalStored = count)
-                refreshTodayCount()
-                refreshRevokedCount()
+                refreshSummaryCounts()
             }
         }
         viewModelScope.launch {
@@ -129,27 +126,27 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     /** Notifications captured since local midnight (excluding hidden apps). */
     val todayCount: StateFlow<Int> = _todayCount.asStateFlow()
 
-    private suspend fun refreshTodayCount() {
+    private val _revokedCount = MutableStateFlow(0)
+    /** Notifications removed by their app or replaced with a deletion placeholder. */
+    val revokedCount: StateFlow<Int> = _revokedCount.asStateFlow()
+
+    private suspend fun refreshSummaryCounts() {
         val now = System.currentTimeMillis()
         val startOfToday = java.time.LocalDate.now()
             .atStartOfDay(java.time.ZoneId.systemDefault())
             .toInstant()
             .toEpochMilli()
         val excluded = settings.hiddenPackages
-        _todayCount.value = withContext(Dispatchers.IO) {
-            db.countBetween(startOfToday, now, excluded)
+        val (total, today, revoked) = withContext(Dispatchers.IO) {
+            Triple(
+                db.countAll(),
+                db.countBetween(startOfToday, now, excluded),
+                db.revokedCount(excluded),
+            )
         }
-    }
-
-    private val _revokedCount = MutableStateFlow(0)
-    /** Notifications removed by their app or replaced with a deletion placeholder. */
-    val revokedCount: StateFlow<Int> = _revokedCount.asStateFlow()
-
-    private suspend fun refreshRevokedCount() {
-        val excluded = settings.hiddenPackages
-        _revokedCount.value = withContext(Dispatchers.IO) {
-            db.revokedCount(excluded)
-        }
+        _settingsState.value = _settingsState.value.copy(totalStored = total)
+        _todayCount.value = today
+        _revokedCount.value = revoked
     }
 
     /**
@@ -225,9 +222,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Re-reads settings and adds the one value that needs a blocking DB hit. */
     private suspend fun loadSettings() {
-        val count = withContext(Dispatchers.IO) { db.countAll() }
-        val snap = readSettings().copy(totalStored = count)
-        _settingsState.value = snap
+        val snap = readSettings()
         val currentFilter = _filter.value
         if (currentFilter.excludedPackages != snap.hiddenPackages ||
             currentFilter.trustedSenders != snap.trustedSenders
@@ -237,8 +232,8 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 trustedSenders = snap.trustedSenders,
             )
         }
-        refreshTodayCount()
-        refreshRevokedCount()
+        _settingsState.value = snap.copy(totalStored = _settingsState.value.totalStored)
+        refreshSummaryCounts()
     }
 
     fun refreshSettings() {
@@ -368,7 +363,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             trustedSenders = settings.trustedSenders,
             onlyRevoked = true,
         )
-        _filterJumpEvent.value = _filterJumpEvent.value + 1
+        _filterJumpEvent.update { it + 1 }
     }
 
     fun showFlaggedOnly(windowDays: Int? = null) {
@@ -383,7 +378,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             to = to,
             onlyFlagged = true,
         )
-        _filterJumpEvent.value = _filterJumpEvent.value + 1
+        _filterJumpEvent.update { it + 1 }
     }
 
     fun applyAssistantFilter(filter: HistoryFilter, dateLabel: String?) {
@@ -392,17 +387,30 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             excludedPackages = settings.hiddenPackages,
             trustedSenders = settings.trustedSenders,
         )
-        _filterJumpEvent.value = _filterJumpEvent.value + 1
+        _filterJumpEvent.update { it + 1 }
     }
 
     suspend fun askOffline(query: String): AssistantAnswer = withContext(Dispatchers.IO) {
-        val allRecords = db.exportMatching(
-            HistoryFilter(excludedPackages = settings.hiddenPackages),
+        val now = System.currentTimeMillis()
+        if (query.isBlank()) {
+            return@withContext LocalAssistant.answer(
+                query = query,
+                records = emptyList(),
+                trustedSenders = settings.trustedSenders,
+                now = now,
+            )
+        }
+        val preFilter = LocalAssistant.preFilterFor(
+            query = query,
+            excludedPackages = settings.hiddenPackages,
+            now = now,
         )
+        val candidates = db.exportMatching(preFilter)
         LocalAssistant.answer(
             query = query,
-            records = allRecords,
+            records = candidates,
             trustedSenders = settings.trustedSenders,
+            now = now,
         )
     }
 

@@ -3,6 +3,7 @@ package com.notifvault.app.ui
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -225,6 +226,23 @@ private fun VaultRoot(viewModel: VaultViewModel) {
     val lockActive = settings.appLockEnabled &&
         (settings.hasPin || settings.biometricUnlockEnabled)
 
+    // Prevent screenshots and Recents switcher thumbnails from leaking private notifications
+    // or OTP codes whenever App Lock is active.
+    val activity = context as? FragmentActivity
+    DisposableEffect(activity, lockActive) {
+        val window = activity?.window
+        if (window != null && lockActive) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (window != null && lockActive) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
     if (lockActive && !unlocked) {
         LockScreen(
             viewModel = viewModel,
@@ -274,8 +292,8 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                             icon = { Icon(tab.icon, contentDescription = tab.label) },
                             label = { Text(tab.label) },
                             colors = NavigationBarItemDefaults.colors(
-                                indicatorColor = colors.limeTintSurface,
-                                selectedIconColor = colors.limeTintContent,
+                                indicatorColor = colors.accentTintSurface,
+                                selectedIconColor = colors.accentTintContent,
                                 selectedTextColor = MaterialTheme.colorScheme.onSurface,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -130,4 +130,50 @@ class LocalAssistantTest {
         assertEquals(listOf(1L), answer.matches.map { it.id })
         assertEquals("acme", answer.suggestedFilter?.text)
     }
+
+    @Test
+    fun `time window anchors to provided now instead of system clock`() {
+        val anchor = java.time.LocalDate.of(2024, 5, 10)
+            .atStartOfDay(zone)
+            .toInstant()
+            .toEpochMilli() + 12 * 3_600_000L
+        val records = listOf(
+            rec(1, body = "Historical today", postedAt = anchor - 60_000L, isRead = false),
+            rec(2, body = "Historical yesterday", postedAt = anchor - 20 * 3_600_000L, isRead = false),
+        )
+        val answerToday = LocalAssistant.answer("unread today", records, now = anchor, zone = zone)
+        assertEquals(listOf(1L), answerToday.matches.map { it.id })
+        val answerYesterday = LocalAssistant.answer("unread yesterday", records, now = anchor, zone = zone)
+        assertEquals(listOf(2L), answerYesterday.matches.map { it.id })
+    }
+
+    @Test
+    fun `preFilterFor pushes boolean flags, hidden packages, and time bounds`() {
+        val hidden = setOf("com.hidden.app")
+        val dayMs = 24L * 60L * 60L * 1000L
+
+        val revoked = LocalAssistant.preFilterFor("deleted messages today", hidden, now = now, zone = zone)
+        assertTrue(revoked.onlyRevoked)
+        assertEquals(hidden, revoked.excludedPackages)
+        assertEquals(todayStart, revoked.from)
+        assertEquals(now, revoked.to)
+
+        val unread = LocalAssistant.preFilterFor("unread last 7 days", hidden, now = now, zone = zone)
+        assertTrue(unread.onlyUnread)
+        assertEquals(now - 7L * dayMs, unread.from)
+        assertEquals(now, unread.to)
+
+        val starred = LocalAssistant.preFilterFor("starred", hidden, now = now, zone = zone)
+        assertTrue(starred.onlyStarred)
+        assertEquals(null, starred.from)
+        assertEquals(null, starred.to)
+
+        val otp = LocalAssistant.preFilterFor("latest OTPs today", hidden, now = now, zone = zone)
+        assertEquals(false, otp.onlyRevoked)
+        assertEquals(false, otp.onlyUnread)
+        assertEquals(false, otp.onlyStarred)
+        assertEquals(todayStart, otp.from)
+        assertEquals(now, otp.to)
+        assertEquals(hidden, otp.excludedPackages)
+    }
 }

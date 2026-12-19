@@ -131,7 +131,7 @@ fun LockScreen(
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
-                    .background(colors.limeTintSurface, CircleShape)
+                    .background(colors.accentTintSurface, CircleShape)
                     .border(1.dp, colors.hairlineBorder, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {

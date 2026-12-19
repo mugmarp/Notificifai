@@ -72,6 +72,8 @@ class SettingsStoreAndVaultDbTest {
         assertEquals(TrackMode.NEVER, settings.modeFor("com.alpha"))
         assertEquals(TrackMode.UNREAD_ONLY, settings.modeFor("com.beta"))
         assertEquals(TrackMode.ALWAYS, settings.modeFor("com.unknown"))
+        settings.setMode("com.alpha", TrackMode.ALWAYS)
+        assertEquals(TrackMode.ALWAYS, settings.modeFor("com.alpha"))
 
         settings.ignoreKeywords = setOf("promo", "OTP")
         assertTrue(settings.isIgnored(record("k1", body = "Your otp is 9999")))
@@ -287,5 +289,53 @@ class SettingsStoreAndVaultDbTest {
         db.sweep(retentionDays = 0, maxStored = 0, now = now + 1_000L)
         assertEquals(1, db.revokedCount(excludedPackages = setOf("com.hidden")))
         assertEquals(2, db.revokedCount(excludedPackages = emptySet()))
+
+        // Missing key does not bump revision
+        val revBefore = db.revision.value
+        db.markRevokedForKey("does-not-exist", now)
+        assertEquals(revBefore, db.revision.value)
+
+        // Normal sentence containing "message deleted" must NOT trigger deletion recovery
+        db.saveSync(
+            record(
+                key = "chat-2",
+                pkg = "com.chat",
+                body = "Original text",
+                postedAt = now - 20_000L,
+            ).copy(subText = "Inbox", actions = "Reply, Mute"),
+        )
+        db.saveSync(
+            record(
+                key = "chat-2",
+                pkg = "com.chat",
+                body = "Wait, my message deleted itself in the draft",
+                postedAt = now - 10_000L,
+            ),
+        )
+        val notRevoked = db.query(HistoryFilter(text = "draft")).first()
+        assertFalse(notRevoked.wasRevoked)
+
+        // Anchored placeholder with sender prefix DOES recover text + original metadata
+        db.saveSync(
+            record(
+                key = "chat-3",
+                pkg = "com.chat",
+                body = "Meet outside at 9",
+                postedAt = now - 30_000L,
+            ).copy(subText = "Main group", actions = "Reply"),
+        )
+        db.saveSync(
+            record(
+                key = "chat-3",
+                pkg = "com.chat",
+                body = "Alice: This message was deleted.",
+                postedAt = now - 1_000L,
+            ).copy(subText = null, actions = ""),
+        )
+        val kept = db.query(HistoryFilter(text = "outside at 9")).first()
+        assertTrue(kept.wasRevoked)
+        assertEquals("Main group", kept.subText)
+        assertEquals("Reply", kept.actions)
+        assertEquals(now - 30_000L, kept.postedAt)
     }
 }

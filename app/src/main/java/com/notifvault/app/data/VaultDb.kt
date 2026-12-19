@@ -9,6 +9,7 @@ import com.notifvault.app.util.NotificationClassifier
 import com.notifvault.app.util.VaultCrypto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * The local vault: a SQLite database holding captured notifications with
@@ -39,7 +40,7 @@ class VaultDb private constructor(
         )
 
     private fun touch() {
-        _revision.value = _revision.value + 1
+        _revision.update { it + 1 }
     }
 
     // ------------------------------------------------------------- lifecycle
@@ -129,31 +130,45 @@ class VaultDb private constructor(
             var existingId: Long? = null
             var oldTitle: String? = null
             var oldBody: String? = null
+            var oldSubText: String? = null
             var oldSender: String? = null
+            var oldConversation: String? = null
+            var oldPostedAt = record.postedAt
+            var oldHasImage = 0
+            var oldActions = ""
+            var oldRemoteInputs = 0
             var oldRead = 0
             var oldStarred = 0
             var oldWasRevoked = 0
             var oldRevokedAt: Long? = null
 
             db.rawQuery(
-                "SELECT id, title, body, sender, is_read, starred, was_revoked, revoked_at FROM $TABLE WHERE sbn_key = ? LIMIT 1",
+                "SELECT id, title, body, sub_text, sender, conversation, posted_at, has_image, " +
+                    "actions, remote_inputs, is_read, starred, was_revoked, revoked_at " +
+                    "FROM $TABLE WHERE sbn_key = ? LIMIT 1",
                 arrayOf(record.key),
             ).use { c ->
                 if (c.moveToFirst()) {
                     existingId = c.getLong(0)
                     oldTitle = crypto.decrypt(c.getString(1)).orEmpty()
                     oldBody = crypto.decrypt(c.getString(2)).orEmpty()
-                    oldSender = crypto.decrypt(if (c.isNull(3)) null else c.getString(3))
-                    oldRead = c.getInt(4)
-                    oldStarred = c.getInt(5)
-                    oldWasRevoked = c.getInt(6)
-                    oldRevokedAt = if (c.isNull(7)) null else c.getLong(7)
+                    oldSubText = crypto.decrypt(if (c.isNull(3)) null else c.getString(3))
+                    oldSender = crypto.decrypt(if (c.isNull(4)) null else c.getString(4))
+                    oldConversation = crypto.decrypt(if (c.isNull(5)) null else c.getString(5))
+                    oldPostedAt = c.getLong(6)
+                    oldHasImage = c.getInt(7)
+                    oldActions = c.getString(8)
+                    oldRemoteInputs = c.getInt(9)
+                    oldRead = c.getInt(10)
+                    oldStarred = c.getInt(11)
+                    oldWasRevoked = c.getInt(12)
+                    oldRevokedAt = if (c.isNull(13)) null else c.getLong(13)
                 }
             }
 
             // If a messaging app replaces a real message with a "This message was deleted"
             // placeholder under the same notification key, keep the original captured text
-            // and flag the row as recovered so the user does not lose what was sent.
+            // and metadata and flag the row as recovered so nothing is lost.
             val incomingIsDeletionNotice = existingId != null &&
                 isDeletionPlaceholder(record.body) &&
                 !oldBody.isNullOrBlank() &&
@@ -161,7 +176,13 @@ class VaultDb private constructor(
 
             val effectiveTitle = if (incomingIsDeletionNotice && !oldTitle.isNullOrBlank()) oldTitle.orEmpty() else record.title
             val effectiveBody = if (incomingIsDeletionNotice) oldBody.orEmpty() else record.body
+            val effectiveSubText = if (incomingIsDeletionNotice && oldSubText != null) oldSubText else record.subText
             val effectiveSender = if (incomingIsDeletionNotice && oldSender != null) oldSender else record.sender
+            val effectiveConversation = if (incomingIsDeletionNotice && oldConversation != null) oldConversation else record.conversationTitle
+            val effectivePostedAt = if (incomingIsDeletionNotice) oldPostedAt else record.postedAt
+            val effectiveHasImage = if (incomingIsDeletionNotice) oldHasImage else if (record.hasImage) 1 else 0
+            val effectiveActions = if (incomingIsDeletionNotice && record.actions.isBlank()) oldActions else record.actions
+            val effectiveRemoteInputs = if (incomingIsDeletionNotice && record.remoteInputCount == 0) oldRemoteInputs else record.remoteInputCount
 
             val values = ContentValues().apply {
                 put("sbn_key", record.key)
@@ -169,18 +190,18 @@ class VaultDb private constructor(
                 put("app_label", record.appLabel)
                 put("title", crypto.encrypt(effectiveTitle).orEmpty())
                 put("body", crypto.encrypt(effectiveBody).orEmpty())
-                put("sub_text", crypto.encrypt(record.subText))
+                put("sub_text", crypto.encrypt(effectiveSubText))
                 put("sender", crypto.encrypt(effectiveSender))
-                put("conversation", crypto.encrypt(record.conversationTitle))
+                put("conversation", crypto.encrypt(effectiveConversation))
                 put("group_key", record.groupKey)
-                put("posted_at", record.postedAt)
+                put("posted_at", effectivePostedAt)
                 put("is_ongoing", if (record.isOngoing) 1 else 0)
                 put("is_clearable", if (record.isClearable) 1 else 0)
                 put("channel_id", record.channelId)
                 put("category", record.category)
-                put("has_image", if (record.hasImage) 1 else 0)
-                put("actions", record.actions)
-                put("remote_inputs", record.remoteInputCount)
+                put("has_image", effectiveHasImage)
+                put("actions", effectiveActions)
+                put("remote_inputs", effectiveRemoteInputs)
                 put("during_quiet", if (record.duringQuietHours) 1 else 0)
             }
 
@@ -240,8 +261,8 @@ class VaultDb private constructor(
         writeExecutor.execute {
             try {
                 val values = ContentValues().apply { put("is_read", if (read) 1 else 0) }
-                writableDatabase.update(TABLE, values, "sbn_key = ?", arrayOf(sbnKey))
-                touch()
+                val updated = writableDatabase.update(TABLE, values, "sbn_key = ?", arrayOf(sbnKey))
+                if (updated > 0) touch()
             } catch (e: Exception) { /* ignore */ }
         }
     }
@@ -253,12 +274,15 @@ class VaultDb private constructor(
     fun markRevokedForKey(sbnKey: String, revokedAt: Long = System.currentTimeMillis()) {
         runWriteSync {
             try {
-                writableDatabase.execSQL(
+                val stmt = writableDatabase.compileStatement(
                     "UPDATE $TABLE SET is_read = 1, was_revoked = 1, " +
                         "revoked_at = COALESCE(revoked_at, ?) WHERE sbn_key = ?",
-                    arrayOf<Any>(revokedAt, sbnKey),
                 )
-                touch()
+                stmt.use {
+                    it.bindLong(1, revokedAt)
+                    it.bindString(2, sbnKey)
+                    if (it.executeUpdateDelete() > 0) touch()
+                }
             } catch (e: Exception) {
                 android.util.Log.e(TAG, "markRevokedForKey failed", e)
             }
@@ -268,8 +292,8 @@ class VaultDb private constructor(
     fun delete(id: Long) {
         writeExecutor.execute {
             try {
-                writableDatabase.delete(TABLE, "id = ?", arrayOf(id.toString()))
-                touch()
+                val deleted = writableDatabase.delete(TABLE, "id = ?", arrayOf(id.toString()))
+                if (deleted > 0) touch()
             } catch (e: Exception) { /* ignore */ }
         }
     }
@@ -443,7 +467,8 @@ class VaultDb private constructor(
             }
             val args = whereArgs + limit.toString() + offset.toString()
             return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
-                buildList { while (c.moveToNext()) add(c.toRecord()) }
+                val idx = RecordCursorIndices(c)
+                buildList { while (c.moveToNext()) add(c.toRecord(idx)) }
             }
         }
 
@@ -453,10 +478,11 @@ class VaultDb private constructor(
             append(" ORDER BY posted_at DESC")
         }
         return readableDatabase.rawQuery(sql, whereArgs.toTypedArray()).use { c ->
+            val idx = RecordCursorIndices(c)
             val out = mutableListOf<NotificationRecord>()
             var matched = 0
             while (c.moveToNext()) {
-                val rec = c.toRecord()
+                val rec = c.toRecord(idx)
                 if (matchesContentFilter(rec, filter)) {
                     if (matched >= offset) {
                         out += rec
@@ -492,10 +518,11 @@ class VaultDb private constructor(
             append(" ORDER BY posted_at DESC")
         }
         return readableDatabase.rawQuery(sql, whereArgs.toTypedArray()).use { c ->
+            val idx = RecordCursorIndices(c)
             val out = mutableListOf<NotificationRecord>()
             var matched = 0
             while (c.moveToNext()) {
-                val rec = c.toRecord()
+                val rec = c.toRecord(idx)
                 if (matchesContentFilter(rec, filter)) {
                     if (matched >= offset && out.size < limit) {
                         out += rec
@@ -527,9 +554,10 @@ class VaultDb private constructor(
             if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
         }
         return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+            val idx = RecordCursorIndices(c)
             var count = 0
             while (c.moveToNext()) {
-                if (matchesContentFilter(c.toRecord(), filter)) count++
+                if (matchesContentFilter(c.toRecord(idx), filter)) count++
             }
             count
         }
@@ -692,9 +720,10 @@ class VaultDb private constructor(
             append(" ORDER BY posted_at ASC")
         }
         return readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
+            val idx = RecordCursorIndices(c)
             buildList {
                 while (c.moveToNext()) {
-                    val rec = c.toRecord()
+                    val rec = c.toRecord(idx)
                     if (!needsDecryptFilter || matchesContentFilter(rec, filter)) {
                         add(rec)
                     }
@@ -705,36 +734,57 @@ class VaultDb private constructor(
 
     // -------------------------------------------------------------- internal
 
-    private fun Cursor.toRecord(): NotificationRecord = NotificationRecord(
-        id = getLong(getColumnIndexOrThrow("id")),
-        key = getString(getColumnIndexOrThrow("sbn_key")),
-        packageName = getString(getColumnIndexOrThrow("package_name")),
-        appLabel = getString(getColumnIndexOrThrow("app_label")),
-        title = crypto.decrypt(getString(getColumnIndexOrThrow("title"))).orEmpty(),
-        body = crypto.decrypt(getString(getColumnIndexOrThrow("body"))).orEmpty(),
-        subText = crypto.decrypt(nullableString("sub_text")),
-        sender = crypto.decrypt(nullableString("sender")),
-        conversationTitle = crypto.decrypt(nullableString("conversation")),
-        groupKey = nullableString("group_key"),
-        postedAt = getLong(getColumnIndexOrThrow("posted_at")),
-        isOngoing = getInt(getColumnIndexOrThrow("is_ongoing")) == 1,
-        isClearable = getInt(getColumnIndexOrThrow("is_clearable")) == 1,
-        channelId = nullableString("channel_id"),
-        category = nullableString("category"),
-        hasImage = getInt(getColumnIndexOrThrow("has_image")) == 1,
-        actions = getString(getColumnIndexOrThrow("actions")),
-        remoteInputCount = getInt(getColumnIndexOrThrow("remote_inputs")),
-        duringQuietHours = getInt(getColumnIndexOrThrow("during_quiet")) == 1,
-        isRead = getInt(getColumnIndexOrThrow("is_read")) == 1,
-        starred = getInt(getColumnIndexOrThrow("starred")) == 1,
-        wasRevoked = getInt(getColumnIndexOrThrow("was_revoked")) == 1,
-        revokedAt = getColumnIndexOrThrow("revoked_at").let { if (isNull(it)) null else getLong(it) },
-    )
-
-    private fun Cursor.nullableString(column: String): String? {
-        val index = getColumnIndexOrThrow(column)
-        return if (isNull(index)) null else getString(index)
+    private class RecordCursorIndices(c: Cursor) {
+        val id = c.getColumnIndexOrThrow("id")
+        val key = c.getColumnIndexOrThrow("sbn_key")
+        val packageName = c.getColumnIndexOrThrow("package_name")
+        val appLabel = c.getColumnIndexOrThrow("app_label")
+        val title = c.getColumnIndexOrThrow("title")
+        val body = c.getColumnIndexOrThrow("body")
+        val subText = c.getColumnIndexOrThrow("sub_text")
+        val sender = c.getColumnIndexOrThrow("sender")
+        val conversation = c.getColumnIndexOrThrow("conversation")
+        val groupKey = c.getColumnIndexOrThrow("group_key")
+        val postedAt = c.getColumnIndexOrThrow("posted_at")
+        val isOngoing = c.getColumnIndexOrThrow("is_ongoing")
+        val isClearable = c.getColumnIndexOrThrow("is_clearable")
+        val channelId = c.getColumnIndexOrThrow("channel_id")
+        val category = c.getColumnIndexOrThrow("category")
+        val hasImage = c.getColumnIndexOrThrow("has_image")
+        val actions = c.getColumnIndexOrThrow("actions")
+        val remoteInputs = c.getColumnIndexOrThrow("remote_inputs")
+        val duringQuiet = c.getColumnIndexOrThrow("during_quiet")
+        val isRead = c.getColumnIndexOrThrow("is_read")
+        val starred = c.getColumnIndexOrThrow("starred")
+        val wasRevoked = c.getColumnIndexOrThrow("was_revoked")
+        val revokedAt = c.getColumnIndexOrThrow("revoked_at")
     }
+
+    private fun Cursor.toRecord(idx: RecordCursorIndices): NotificationRecord = NotificationRecord(
+        id = getLong(idx.id),
+        key = getString(idx.key),
+        packageName = getString(idx.packageName),
+        appLabel = getString(idx.appLabel),
+        title = crypto.decrypt(getString(idx.title)).orEmpty(),
+        body = crypto.decrypt(getString(idx.body)).orEmpty(),
+        subText = crypto.decrypt(if (isNull(idx.subText)) null else getString(idx.subText)),
+        sender = crypto.decrypt(if (isNull(idx.sender)) null else getString(idx.sender)),
+        conversationTitle = crypto.decrypt(if (isNull(idx.conversation)) null else getString(idx.conversation)),
+        groupKey = if (isNull(idx.groupKey)) null else getString(idx.groupKey),
+        postedAt = getLong(idx.postedAt),
+        isOngoing = getInt(idx.isOngoing) == 1,
+        isClearable = getInt(idx.isClearable) == 1,
+        channelId = if (isNull(idx.channelId)) null else getString(idx.channelId),
+        category = if (isNull(idx.category)) null else getString(idx.category),
+        hasImage = getInt(idx.hasImage) == 1,
+        actions = getString(idx.actions),
+        remoteInputCount = getInt(idx.remoteInputs),
+        duringQuietHours = getInt(idx.duringQuiet) == 1,
+        isRead = getInt(idx.isRead) == 1,
+        starred = getInt(idx.starred) == 1,
+        wasRevoked = getInt(idx.wasRevoked) == 1,
+        revokedAt = if (isNull(idx.revokedAt)) null else getLong(idx.revokedAt),
+    )
 
     companion object {
         private const val TAG = "VaultDb"
@@ -742,17 +792,16 @@ class VaultDb private constructor(
         private const val DB_VERSION = 2
         private const val TABLE = "notifications"
 
-        private val deletionPlaceholders = listOf(
-            "this message was deleted",
-            "you deleted this message",
-            "message deleted",
-            "unsent a message",
-            "message was removed",
+        private val deletionPlaceholderRegex = Regex(
+            """^(?:[^:\n]{1,40}:\s*)?(?:this message was deleted|you deleted this message|message was deleted|message deleted|you unsent a message|unsent a message|this message was removed|message was removed)[.!…]*$""",
+            RegexOption.IGNORE_CASE,
         )
 
         internal fun isDeletionPlaceholder(text: String): Boolean {
-            val normalized = text.trim().lowercase()
-            return normalized.isNotEmpty() && deletionPlaceholders.any { it in normalized }
+            val normalized = text.trim().replace(Regex("""^[\p{So}\p{Sk}\s]+"""), "")
+            return normalized.isNotEmpty() &&
+                normalized.length <= 80 &&
+                deletionPlaceholderRegex.matches(normalized)
         }
 
         /** Rows fetched per History page; the screen loads more on scroll. */

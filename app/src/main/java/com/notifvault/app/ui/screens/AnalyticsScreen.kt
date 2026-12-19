@@ -361,7 +361,7 @@ fun AnalyticsScreen(
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                            LimeProgressBar(progress = app.count.toFloat() / maxAppCount)
+                            AccentProgressBar(progress = app.count.toFloat() / maxAppCount)
                         }
                     }
                 }
@@ -386,8 +386,8 @@ private fun InsightsHeroCard(
             .fillMaxWidth()
             .testTag("insights_hero_card"),
         shape = RoundedCornerShape(22.dp),
-        color = colors.electricLime,
-        contentColor = colors.onElectricLime,
+        color = colors.accent,
+        contentColor = colors.onAccent,
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -403,12 +403,12 @@ private fun InsightsHeroCard(
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.8.sp,
-                    color = colors.onElectricLime.copy(alpha = 0.8f),
+                    color = colors.onAccent.copy(alpha = 0.82f),
                 )
                 Icon(
                     imageVector = Icons.Filled.Shield,
                     contentDescription = null,
-                    tint = colors.onElectricLime.copy(alpha = 0.85f),
+                    tint = colors.onAccent.copy(alpha = 0.88f),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -418,7 +418,7 @@ private fun InsightsHeroCard(
                     text = "${state.totalInWindow} notifications",
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
-                    color = colors.onElectricLime,
+                    color = colors.onAccent,
                 )
                 val summaryLine = buildString {
                     append("${state.activeAppCount} active apps · $perDayLabel")
@@ -428,7 +428,7 @@ private fun InsightsHeroCard(
                 Text(
                     text = summaryLine,
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.onElectricLime.copy(alpha = 0.85f),
+                    color = colors.onAccent.copy(alpha = 0.88f),
                 )
             }
 
@@ -436,8 +436,8 @@ private fun InsightsHeroCard(
                 onClick = onShareRecap,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.onElectricLime,
-                    contentColor = colors.electricLime,
+                    containerColor = colors.onAccent,
+                    contentColor = colors.accent,
                 ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)

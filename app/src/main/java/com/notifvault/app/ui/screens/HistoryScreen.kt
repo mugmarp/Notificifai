@@ -168,8 +168,8 @@ fun HistoryScreen(
                     val statusActive = accessGranted && settings.masterEnabled
                     Pill(
                         text = statusText,
-                        container = if (statusActive) colors.limeTintSurface else colors.dangerSurface,
-                        content = if (statusActive) colors.limeTintContent else colors.dangerContent,
+                        container = if (statusActive) colors.accentTintSurface else colors.dangerSurface,
+                        content = if (statusActive) colors.accentTintContent else colors.dangerContent,
                         borderColor = if (statusActive) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                         } else {
@@ -261,7 +261,7 @@ fun HistoryScreen(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(colors.limeTintSurface, RoundedCornerShape(10.dp))
+                                .background(colors.accentTintSurface, RoundedCornerShape(10.dp))
                                 .border(
                                     1.dp,
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),

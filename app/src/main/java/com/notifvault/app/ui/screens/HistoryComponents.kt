@@ -380,12 +380,12 @@ internal fun NotificationRow(
                         if (otp != null) {
                             Surface(
                                 onClick = {
-                                    copyToClipboard(context, "OTP", otp)
+                                    copyToClipboard(context, "OTP", otp, sensitive = true)
                                     Toast.makeText(context, "Copied $otp", Toast.LENGTH_SHORT).show()
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                color = colors.limeTintSurface,
-                                contentColor = colors.limeTintContent,
+                                color = colors.accentTintSurface,
+                                contentColor = colors.accentTintContent,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                                 modifier = Modifier.testTag("copy_otp_${record.id}"),
                             ) {
@@ -416,8 +416,8 @@ internal fun NotificationRow(
                         if (record.wasRevoked) {
                             Pill(
                                 text = "Removed",
-                                container = colors.limeTintSurface,
-                                content = colors.limeTintContent,
+                                container = colors.accentTintSurface,
+                                content = colors.accentTintContent,
                                 borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                                 modifier = Modifier.testTag("revoked_badge_${record.id}"),
                             )
@@ -464,10 +464,10 @@ internal fun NotificationRow(
 
 private val senderAvatarTints = listOf(
     Color(0xFF1A4E5F),
-    Color(0xFF195E4B),
+    Color(0xFF2B4162),
     Color(0xFF3E456B),
     Color(0xFF5A3D5C),
-    Color(0xFF4B5525),
+    Color(0xFF6B3D1E),
 )
 
 @Composable
