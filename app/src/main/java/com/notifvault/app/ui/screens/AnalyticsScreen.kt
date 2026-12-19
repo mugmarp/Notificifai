@@ -3,13 +3,10 @@ package com.notifvault.app.ui.screens
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,10 +38,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,7 +54,6 @@ import com.notifvault.app.ui.components.AppIcon
 import com.notifvault.app.ui.components.EmptyState
 import com.notifvault.app.ui.components.SectionCard
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
-import com.notifvault.app.util.SignalKind
 import kotlin.math.roundToInt
 
 /**
@@ -66,7 +63,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AnalyticsScreen(
     viewModel: VaultViewModel,
-    onOpenFlagged: () -> Unit = {},
+    onOpenFlagged: (windowDays: Int) -> Unit = {},
 ) {
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
@@ -83,6 +80,7 @@ fun AnalyticsScreen(
         .filter { it.value > 0 }
         .maxByOrNull { it.value }
         ?.index
+    val maxAppCount = state.topApps.firstOrNull()?.count?.coerceAtLeast(1) ?: 1
 
     Scaffold(
         topBar = {
@@ -200,7 +198,7 @@ fun AnalyticsScreen(
                         )
                         InsightStatCard(
                             value = state.flaggedCount.toString(),
-                            caption = "Flagged alerts",
+                            caption = if (state.flaggedCount > 0) "Flagged · View" else "Flagged alerts",
                             accent = if (state.flaggedCount > 0) {
                                 colors.dangerContent
                             } else {
@@ -216,10 +214,24 @@ fun AnalyticsScreen(
                             } else {
                                 colors.cardSurface
                             },
-                            onClick = if (state.flaggedCount > 0) onOpenFlagged else null,
+                            onClick = if (state.flaggedCount > 0) {
+                                { onOpenFlagged(state.windowDays) }
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("insights_flagged_tile"),
+                                .testTag("insights_flagged_tile")
+                                .then(
+                                    if (state.flaggedCount > 0) {
+                                        Modifier.semantics {
+                                            contentDescription =
+                                                "${state.flaggedCount} flagged alerts in last ${state.windowDays} days. Open in History."
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         )
                     }
                 }
@@ -307,7 +319,6 @@ fun AnalyticsScreen(
                 }
 
                 items(items = state.topApps, key = { it.packageName }) { app ->
-                    val maxAppCount = state.topApps.firstOrNull()?.count?.coerceAtLeast(1) ?: 1
                     val sharePct = ((app.count.toFloat() / state.totalInWindow.coerceAtLeast(1)) * 100f)
                         .roundToInt()
                     Surface(
@@ -350,9 +361,7 @@ fun AnalyticsScreen(
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                            LimeProgressBar(
-                                progress = app.count.toFloat() / maxAppCount,
-                            )
+                            LimeProgressBar(progress = app.count.toFloat() / maxAppCount)
                         }
                     }
                 }
@@ -368,9 +377,8 @@ private fun InsightsHeroCard(
     onShareRecap: () -> Unit,
 ) {
     val colors = LocalNoticifaiColors.current
-    val perDay = (state.totalInWindow.toFloat() / state.windowDays.coerceAtLeast(1))
-        .roundToInt()
-        .coerceAtLeast(1)
+    val avgPerDay = state.totalInWindow.toFloat() / state.windowDays.coerceAtLeast(1)
+    val perDayLabel = if (avgPerDay < 1f) "<1/day" else "~${avgPerDay.roundToInt()}/day"
     val busiestApp = state.topApps.firstOrNull()
 
     Surface(
@@ -413,13 +421,9 @@ private fun InsightsHeroCard(
                     color = colors.onElectricLime,
                 )
                 val summaryLine = buildString {
-                    append("${state.activeAppCount} active apps · ~$perDay/day")
-                    if (busiestApp != null) {
-                        append(" · Top: ${busiestApp.appLabel}")
-                    }
-                    if (peakHour != null) {
-                        append(" · Peak %02d:00".format(peakHour))
-                    }
+                    append("${state.activeAppCount} active apps · $perDayLabel")
+                    if (busiestApp != null) append(" · Top: ${busiestApp.appLabel}")
+                    if (peakHour != null) append(" · Peak %02d:00".format(peakHour))
                 }
                 Text(
                     text = summaryLine,
@@ -471,13 +475,13 @@ private fun InsightStatCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 84.dp)
-                .padding(vertical = 14.dp, horizontal = 10.dp),
+                .padding(vertical = 14.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = accent,
                 maxLines = 1,
@@ -511,165 +515,4 @@ private fun InsightStatCard(
             content = content,
         )
     }
-}
-
-@Composable
-private fun LimeProgressBar(
-    progress: Float,
-    modifier: Modifier = Modifier,
-    fillColor: Color = MaterialTheme.colorScheme.primary,
-) {
-    val colors = LocalNoticifaiColors.current
-    val clamped = progress.coerceIn(0f, 1f)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(4.dp)
-            .clip(CircleShape)
-            .background(colors.cardSurfaceElevated),
-    ) {
-        if (clamped > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(clamped)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(fillColor),
-            )
-        }
-    }
-}
-
-@Composable
-private fun HourHistogram(hourly: IntArray) {
-    val colors = LocalNoticifaiColors.current
-    val max = hourly.maxOrNull()?.takeIf { it > 0 } ?: 1
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(110.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        hourly.forEachIndexed { hour, count ->
-            val barColor = when {
-                count <= 0 -> colors.hairlineBorder
-                count == max -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height((86 * (count.toFloat() / max)).dp.coerceAtLeast(2.dp))
-                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                        .background(barColor),
-                )
-                if (hour % 6 == 0) {
-                    Text(
-                        text = "%02d".format(hour),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Text(
-                        text = " ",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DailyBars(
-    daily: List<Pair<String, Int>>,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalNoticifaiColors.current
-    val max = daily.maxOfOrNull { it.second }?.takeIf { it > 0 } ?: 1
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(if (daily.size > 31) 1.dp else 2.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        daily.forEach { (_, count) ->
-            val barColor = when {
-                count <= 0 -> colors.hairlineBorder
-                count == max -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(
-                        if (count == 0) 0.03f
-                        else (count.toFloat() / max).coerceIn(0.06f, 1f),
-                    )
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(barColor),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SignalBreakdown(
-    total: Int,
-    counts: Map<SignalKind, Int>,
-) {
-    val safeTotal = total.coerceAtLeast(1).toFloat()
-    val ordered = listOf(
-        SignalKind.MESSAGE,
-        SignalKind.SECURITY,
-        SignalKind.GENERAL,
-        SignalKind.PROMO,
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ordered.forEach { kind ->
-            val count = counts[kind] ?: 0
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = kind.label,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        text = "$count",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                LimeProgressBar(
-                    progress = count / safeTotal,
-                )
-            }
-        }
-    }
-}
-
-private fun buildRecapShareText(
-    state: AnalyticsState,
-    peakHour: Int?,
-): String = buildString {
-    appendLine("Noticifai · ${state.windowDays}-Day Notification Recap")
-    appendLine("Total captured: ${state.totalInWindow} across ${state.activeAppCount} apps")
-    peakHour?.let { appendLine("Busiest time: %02d:00".format(it)) }
-    state.busiestWeekday?.let { appendLine("Busiest day: $it") }
-    if (state.topApps.isNotEmpty()) {
-        val topSummary = state.topApps.take(3).joinToString(", ") { "${it.appLabel} (${it.count})" }
-        appendLine("Loudest apps: $topSummary")
-    }
-    if (state.flaggedCount > 0) {
-        appendLine("Scam Guard alerts flagged locally: ${state.flaggedCount}")
-    }
-    append("Tracked 100% offline with Noticifai.")
 }

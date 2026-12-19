@@ -80,11 +80,12 @@ fun HistoryScreen(
     val todayCount by viewModel.todayCount.collectAsStateWithLifecycle()
     val hasMore by viewModel.hasMore.collectAsStateWithLifecycle()
     val paging by viewModel.paging.collectAsStateWithLifecycle()
+    val activeDateLabel by viewModel.activeDateLabel.collectAsStateWithLifecycle()
+    val filterJumpEvent by viewModel.filterJumpEvent.collectAsStateWithLifecycle()
     val colors = LocalNoticifaiColors.current
     val context = LocalContext.current
 
     var searchText by rememberSaveable { mutableStateOf(filter.text) }
-    var activeDateLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var showAppFilter by remember { mutableStateOf(false) }
     var showDateFilter by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<NotificationRecord?>(null) }
@@ -104,10 +105,10 @@ fun HistoryScreen(
         }
     }
 
-    LaunchedEffect(filter.onlyFlagged) {
-        if (filter.onlyFlagged && filter.text.isEmpty()) {
-            searchText = ""
-            activeDateLabel = null
+    LaunchedEffect(filterJumpEvent) {
+        if (filterJumpEvent > 0) {
+            searchText = filter.text
+            listState.scrollToItem(0)
         }
     }
 
@@ -255,7 +256,6 @@ fun HistoryScreen(
                 activeDateLabel = activeDateLabel,
                 onClearAll = {
                     searchText = ""
-                    activeDateLabel = null
                     viewModel.clearFilter()
                 },
                 onToggleUnread = { viewModel.setOnlyUnread(!filter.onlyUnread) },
@@ -399,12 +399,11 @@ fun HistoryScreen(
             currentFrom = filter.from,
             activeDateLabel = activeDateLabel,
             onSelectSpan = { shortLabel, spanMs ->
-                activeDateLabel = shortLabel
                 if (spanMs == null) {
-                    viewModel.setDateRange(null, null)
+                    viewModel.setDateRange(null, null, null)
                 } else {
                     val now = System.currentTimeMillis()
-                    viewModel.setDateRange(now - spanMs, now)
+                    viewModel.setDateRange(now - spanMs, now, shortLabel)
                 }
                 showDateFilter = false
             },

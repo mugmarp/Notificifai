@@ -21,6 +21,7 @@ data class ScamAssessment(
     val reasons: List<String> = emptyList(),
     val detectedUrls: List<String> = emptyList(),
     val isTrusted: Boolean = false,
+    val isAppTrusted: Boolean = false,
 ) {
     val isFlagged: Boolean
         get() = !isTrusted && risk != ScamRisk.NONE
@@ -31,6 +32,8 @@ data class ScamAssessment(
  * phishing/scam heuristic detector. Runs locally with zero network permissions.
  */
 object NotificationClassifier {
+
+    private val whitespaceRegex = Regex("""\s+""")
 
     private val otpContextRegex = Regex(
         """\b(?:otp|passcode|verification|verify|2fa|two[- ]factor|one[- ]time|auth(?:entication)?|security\s+code|login\s+code|pin)\b""",
@@ -44,8 +47,10 @@ object NotificationClassifier {
 
     private val standaloneCodeRegex = Regex("""(?<!\d)(\d{4,8})(?!\d)""")
 
+    // Matches full http(s) URLs (including userinfo@host), bare URL shorteners, risky TLDs,
+    // or scheme-less host@host/path redirects; avoids flagging ordinary words like "my.work".
     private val urlRegex = Regex(
-        """(?:https?://[^\s<>()]+|\b(?:[a-z0-9-]+\.)+(?:xyz|top|buzz|click|loan|win|vip|icu|gq|tk|ml|cf|ga|cfd|sbs|work|club|online|site|website|bit\.ly|tinyurl\.com|t\.co|rb\.gy|is\.gd|ow\.ly|buff\.ly|tiny\.cc|shorturl\.at|cutt\.ly)(?:/[^\s<>()]*)?)""",
+        """(?:https?://[^\s<>()]+|\b(?:[a-z0-9.-]+@)?(?:[a-z0-9-]+\.)+(?:xyz|top|buzz|click|loan|win|vip|icu|gq|tk|ml|cf|ga|cfd|sbs|bit\.ly|tinyurl\.com|t\.co|rb\.gy|is\.gd|ow\.ly|buff\.ly|tiny\.cc|shorturl\.at|cutt\.ly)(?:/[^\s<>()]*)?|\b(?:[a-z0-9-]+\.)+(?:work|club|online|site|website)/[^\s<>()]+)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -169,8 +174,10 @@ object NotificationClassifier {
      */
     fun trustKeyFor(record: NotificationRecord): String {
         val actor = (record.sender ?: record.conversationTitle)?.trim()?.lowercase()
-        return if (!actor.isNullOrBlank()) "${record.packageName}|$actor" else "${record.packageName}|*"
+        return if (!actor.isNullOrBlank()) "${record.packageName}|$actor" else appTrustKeyFor(record.packageName)
     }
+
+    fun appTrustKeyFor(packageName: String): String = "$packageName|*"
 
     fun extractUrls(text: String): List<String> =
         urlRegex.findAll(text)
@@ -181,25 +188,38 @@ object NotificationClassifier {
 
     /**
      * Evaluates deterministic phishing & scam indicators offline.
-     * Returns [ScamRisk.NONE] when the sender/app is on [trustedSenders].
+     * Suppresses [ScamAssessment.isFlagged] when the sender or app is on [trustedSenders].
      */
     fun assessRisk(
         record: NotificationRecord,
         trustedSenders: Set<String> = emptySet(),
     ): ScamAssessment {
         val trustKey = trustKeyFor(record)
-        val appTrustKey = "${record.packageName}|*"
-        val isTrusted = trustKey in trustedSenders || appTrustKey in trustedSenders
+        val appTrustKey = appTrustKeyFor(record.packageName)
+        val senderMatched = trustKey != appTrustKey && trustKey in trustedSenders
+        val appMatched = appTrustKey in trustedSenders
+        val isTrusted = senderMatched || appMatched
+        val isAppTrusted = appMatched && !senderMatched
 
         val combined = "${record.title}\n${record.body}\n${record.subText.orEmpty()}"
         if (combined.isBlank()) {
-            return ScamAssessment(ScamRisk.NONE, isTrusted = isTrusted)
+            return ScamAssessment(ScamRisk.NONE, isTrusted = isTrusted, isAppTrusted = isAppTrusted)
         }
 
         val lower = combined.lowercase()
         val urls = extractUrls(combined)
         val reasons = linkedSetOf<String>()
         var score = 0
+
+        // Each rule category scores at most once per notification so benign multi-link
+        // emails or newsletters cannot inflate into false positives.
+        var flaggedAtRedirect = false
+        var flaggedIp = false
+        var flaggedShortener = false
+        var flaggedPunycode = false
+        var flaggedRiskyTld = false
+        var flaggedSpoofedBrand = false
+        var flaggedHttp = false
 
         for (rawUrl in urls) {
             val lowerUrl = rawUrl.lowercase()
@@ -208,37 +228,43 @@ object NotificationClassifier {
                 .removePrefix("http://")
                 .substringBefore('/')
                 .substringBefore('?')
+                .substringBefore('#')
 
-            if ('@' in authority) {
+            if (!flaggedAtRedirect && '@' in authority) {
+                flaggedAtRedirect = true
                 score += 3
                 reasons += "Deceptive link using '@' redirect"
             }
 
             val host = authority.substringAfterLast('@').substringBefore(':')
-            when {
-                ipHostRegex.matches(host) -> {
-                    score += 3
-                    reasons += "Link points to a raw IP address"
-                }
-                shortenerHostRegex.matches(host) -> {
-                    score += 2
-                    reasons += "Contains a shortened URL ($host)"
-                }
-                "xn--" in host -> {
-                    score += 2
-                    reasons += "Contains an obfuscated Punycode domain"
-                }
-                riskyTldRegex.containsMatchIn(host) -> {
-                    score += 2
-                    reasons += "Unusual top-level domain ($host)"
-                }
-                spoofedBrandHostRegex.containsMatchIn(host) -> {
-                    score += 3
-                    reasons += "Lookalike brand security domain ($host)"
-                }
+            val isIpHost = ipHostRegex.matches(host)
+            if (!flaggedIp && isIpHost) {
+                flaggedIp = true
+                score += 3
+                reasons += "Link points to a raw IP address"
             }
-
-            if (lowerUrl.startsWith("http://") && !ipHostRegex.matches(host)) {
+            if (!flaggedShortener && shortenerHostRegex.matches(host)) {
+                flaggedShortener = true
+                score += 2
+                reasons += "Contains a shortened URL ($host)"
+            }
+            if (!flaggedPunycode && "xn--" in host) {
+                flaggedPunycode = true
+                score += 2
+                reasons += "Contains an obfuscated Punycode domain"
+            }
+            if (!flaggedRiskyTld && riskyTldRegex.containsMatchIn(host)) {
+                flaggedRiskyTld = true
+                score += 2
+                reasons += "Unusual top-level domain ($host)"
+            }
+            if (!flaggedSpoofedBrand && spoofedBrandHostRegex.containsMatchIn(host)) {
+                flaggedSpoofedBrand = true
+                score += 3
+                reasons += "Lookalike brand security domain ($host)"
+            }
+            if (!flaggedHttp && lowerUrl.startsWith("http://") && !isIpHost) {
+                flaggedHttp = true
                 score += 1
                 reasons += "Uses an unencrypted http:// link"
             }
@@ -272,23 +298,24 @@ object NotificationClassifier {
         }
 
         return if (level == ScamRisk.NONE) {
-            ScamAssessment(ScamRisk.NONE, emptyList(), urls, isTrusted)
+            ScamAssessment(ScamRisk.NONE, emptyList(), urls, isTrusted, isAppTrusted)
         } else {
-            ScamAssessment(level, reasons.toList(), urls, isTrusted)
+            ScamAssessment(level, reasons.toList(), urls, isTrusted, isAppTrusted)
         }
     }
 
     private fun hasMixedScriptHomoglyphs(text: String): Boolean =
-        text.split(Regex("""\s+""")).any { token ->
+        text.split(whitespaceRegex).any { token ->
             var hasLatin = false
-            var hasCyrillic = false
+            var hasNonLatinLookalike = false
             for (ch in token) {
-                val block = Character.UnicodeBlock.of(ch)
-                when (block) {
+                when (Character.UnicodeBlock.of(ch)) {
                     Character.UnicodeBlock.BASIC_LATIN -> if (ch.isLetter()) hasLatin = true
-                    Character.UnicodeBlock.CYRILLIC -> hasCyrillic = true
+                    Character.UnicodeBlock.CYRILLIC,
+                    Character.UnicodeBlock.GREEK,
+                    -> hasNonLatinLookalike = true
                 }
-                if (hasLatin && hasCyrillic) return@any true
+                if (hasLatin && hasNonLatinLookalike) return@any true
             }
             false
         }

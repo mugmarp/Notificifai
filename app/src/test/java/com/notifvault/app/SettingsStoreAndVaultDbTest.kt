@@ -213,6 +213,11 @@ class SettingsStoreAndVaultDbTest {
         assertEquals(1, db.hourlyHistogram(now - 60_000L, excluded).sum())
         assertEquals(1, db.dailyCounts(now - 60_000L, now, excluded).sumOf { it.second })
 
+        // Records newer than `until` are excluded across all analytics aggregates
+        assertEquals(0, db.distinctAppCount(now - 60_000L, excluded, until = now - 5_000L))
+        assertTrue(db.topApps(now - 60_000L, excludedPackages = excluded, until = now - 5_000L).isEmpty())
+        assertEquals(0, db.hourlyHistogram(now - 60_000L, excluded, until = now - 5_000L).sum())
+
         settings.lockFailedAttempts = 5
         settings.lockoutUntilMillis = now + 30_000L
         assertEquals(5, settings.lockFailedAttempts)

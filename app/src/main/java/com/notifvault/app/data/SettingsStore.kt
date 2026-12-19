@@ -83,7 +83,7 @@ class SettingsStore private constructor(context: Context) {
     /** Sender/app keys manually marked safe by the user for offline Scam Guard. */
     var trustedSenders: Set<String>
         get() = prefs.getStringSet(KEY_TRUSTED_SENDERS, emptySet())?.toSet().orEmpty()
-        set(value) = prefs.edit().putStringSet(KEY_TRUSTED_SENDERS, value).apply()
+        set(value) = prefs.edit().putStringSet(KEY_TRUSTED_SENDERS, value.toSet()).apply()
 
     // ---------------------------------------------------------- quiet hours
 

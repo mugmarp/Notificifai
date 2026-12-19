@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -110,18 +112,18 @@ internal fun FilterChipRow(
             testTag = "filter_otp",
         )
         HistoryPillChip(
-            selected = filter.signalKind == SignalKind.PROMO,
-            label = "Promos",
-            icon = Icons.Filled.Campaign,
-            onClick = onTogglePromos,
-            testTag = "filter_promos",
-        )
-        HistoryPillChip(
             selected = filter.onlyFlagged,
             label = "Flagged",
             icon = Icons.Filled.WarningAmber,
             onClick = onToggleFlagged,
             testTag = "filter_flagged",
+        )
+        HistoryPillChip(
+            selected = filter.signalKind == SignalKind.PROMO,
+            label = "Promos",
+            icon = Icons.Filled.Campaign,
+            onClick = onTogglePromos,
+            testTag = "filter_promos",
         )
         HistoryPillChip(
             selected = filter.onlyUnread,
@@ -224,6 +226,7 @@ private fun HistoryPillChip(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NotificationRow(
     record: NotificationRecord,
@@ -238,9 +241,12 @@ internal fun NotificationRow(
     }
     val scamAssessment = remember(
         record.id,
+        record.packageName,
         record.title,
         record.body,
         record.subText,
+        record.sender,
+        record.conversationTitle,
         trustedSenders,
     ) {
         NotificationClassifier.assessRisk(record, trustedSenders)
@@ -356,10 +362,11 @@ internal fun NotificationRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (otp != null) {
                             Surface(
@@ -370,10 +377,7 @@ internal fun NotificationRow(
                                 shape = RoundedCornerShape(10.dp),
                                 color = colors.limeTintSurface,
                                 contentColor = colors.limeTintContent,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                                 modifier = Modifier.testTag("copy_otp_${record.id}"),
                             ) {
                                 Row(
@@ -381,20 +385,16 @@ internal fun NotificationRow(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ContentCopy,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(13.dp),
-                                    )
+                                    Icon(Icons.Filled.ContentCopy, null, Modifier.size(13.dp))
                                     Text(
                                         text = "Copy $otp",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
                                     )
                                 }
                             }
                         }
-
                         if (scamAssessment.isFlagged) {
                             Pill(
                                 text = "Scam risk",
@@ -404,7 +404,6 @@ internal fun NotificationRow(
                                 modifier = Modifier.testTag("scam_badge_${record.id}"),
                             )
                         }
-
                         if (record.appLabel != (record.sender ?: record.conversationTitle)) {
                             Text(
                                 text = record.appLabel,
@@ -412,10 +411,8 @@ internal fun NotificationRow(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
                             )
                         }
-
                         if (record.duringQuietHours) {
                             Icon(
                                 imageVector = Icons.Filled.NightsStay,

@@ -533,11 +533,17 @@ class VaultDb private constructor(
             " AND package_name NOT IN ($placeholders)" to excludedPackages.toList()
         }
 
-    fun distinctAppCount(since: Long, excludedPackages: Set<String> = emptySet()): Int {
+    fun distinctAppCount(
+        since: Long,
+        excludedPackages: Set<String> = emptySet(),
+        until: Long? = null,
+    ): Int {
         val (exclSql, exclArgs) = excludedClause(excludedPackages)
-        val args = (listOf(since.toString()) + exclArgs).toTypedArray()
+        val untilSql = if (until != null) " AND posted_at <= ?" else ""
+        val untilArgs = if (until != null) listOf(until.toString()) else emptyList()
+        val args = (listOf(since.toString()) + untilArgs + exclArgs).toTypedArray()
         return readableDatabase.rawQuery(
-            "SELECT COUNT(DISTINCT package_name) FROM $TABLE WHERE posted_at >= ?$exclSql",
+            "SELECT COUNT(DISTINCT package_name) FROM $TABLE WHERE posted_at >= ?$untilSql$exclSql",
             args,
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
     }
@@ -547,12 +553,15 @@ class VaultDb private constructor(
         since: Long,
         limit: Int = 20,
         excludedPackages: Set<String> = emptySet(),
+        until: Long? = null,
     ): List<AppCount> {
         val (exclSql, exclArgs) = excludedClause(excludedPackages)
-        val args = (listOf(since.toString()) + exclArgs + limit.toString()).toTypedArray()
+        val untilSql = if (until != null) " AND posted_at <= ?" else ""
+        val untilArgs = if (until != null) listOf(until.toString()) else emptyList()
+        val args = (listOf(since.toString()) + untilArgs + exclArgs + limit.toString()).toTypedArray()
         return readableDatabase.rawQuery(
             "SELECT package_name, MAX(app_label) AS label, COUNT(*) AS n FROM $TABLE " +
-                "WHERE posted_at >= ?$exclSql GROUP BY package_name ORDER BY n DESC LIMIT ?",
+                "WHERE posted_at >= ?$untilSql$exclSql GROUP BY package_name ORDER BY n DESC LIMIT ?",
             args,
         ).use { c ->
             buildList {
@@ -564,13 +573,19 @@ class VaultDb private constructor(
     }
 
     /** How many notifications landed in each hour-of-day bucket since [since]. */
-    fun hourlyHistogram(since: Long, excludedPackages: Set<String> = emptySet()): IntArray {
+    fun hourlyHistogram(
+        since: Long,
+        excludedPackages: Set<String> = emptySet(),
+        until: Long? = null,
+    ): IntArray {
         val buckets = IntArray(24)
         val (exclSql, exclArgs) = excludedClause(excludedPackages)
-        val args = (listOf(since.toString()) + exclArgs).toTypedArray()
+        val untilSql = if (until != null) " AND posted_at <= ?" else ""
+        val untilArgs = if (until != null) listOf(until.toString()) else emptyList()
+        val args = (listOf(since.toString()) + untilArgs + exclArgs).toTypedArray()
         readableDatabase.rawQuery(
             "SELECT CAST(strftime('%H', posted_at / 1000, 'unixepoch', 'localtime') AS INTEGER) " +
-                "AS h, COUNT(*) FROM $TABLE WHERE posted_at >= ?$exclSql GROUP BY h",
+                "AS h, COUNT(*) FROM $TABLE WHERE posted_at >= ?$untilSql$exclSql GROUP BY h",
             args,
         ).use { c ->
             while (c.moveToNext()) {

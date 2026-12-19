@@ -328,8 +328,8 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                 composable(Tab.Insights.route) {
                     AnalyticsScreen(
                         viewModel = viewModel,
-                        onOpenFlagged = {
-                            viewModel.showFlaggedOnly()
+                        onOpenFlagged = { windowDays ->
+                            viewModel.showFlaggedOnly(windowDays)
                             navController.navigate(Tab.History.route) {
                                 popUpTo(navController.graph.findStartDestination().id) {
                                     saveState = true
