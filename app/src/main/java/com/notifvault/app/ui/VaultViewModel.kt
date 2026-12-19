@@ -49,6 +49,8 @@ data class SettingsState(
     val hasPin: Boolean = false,
     val hasSeenWelcome: Boolean = true,
     val useDynamicColor: Boolean = false,
+    val pitchBlackMode: Boolean = false,
+    val blockScreenshots: Boolean = false,
     val totalStored: Int = 0,
 )
 
@@ -130,6 +132,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     /** Notifications removed by their app or replaced with a deletion placeholder. */
     val revokedCount: StateFlow<Int> = _revokedCount.asStateFlow()
 
+    private val _todayHourly = MutableStateFlow(IntArray(24))
+    /** Hourly distribution since local midnight for History's compact Daily Pulse Ribbon. */
+    val todayHourly: StateFlow<IntArray> = _todayHourly.asStateFlow()
+
     private suspend fun refreshSummaryCounts() {
         val now = System.currentTimeMillis()
         val startOfToday = java.time.LocalDate.now()
@@ -137,16 +143,18 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             .toInstant()
             .toEpochMilli()
         val excluded = settings.hiddenPackages
-        val (total, today, revoked) = withContext(Dispatchers.IO) {
-            Triple(
-                db.countAll(),
-                db.countBetween(startOfToday, now, excluded),
-                db.revokedCount(excluded),
+        val (total, today, revoked, hourly) = withContext(Dispatchers.IO) {
+            SummaryCounts(
+                total = db.countAll(),
+                today = db.countBetween(startOfToday, now, excluded),
+                revoked = db.revokedCount(excluded),
+                todayHourly = db.hourlyHistogram(startOfToday, excluded),
             )
         }
         _settingsState.value = _settingsState.value.copy(totalStored = total)
         _todayCount.value = today
         _revokedCount.value = revoked
+        _todayHourly.value = hourly
     }
 
     /**
@@ -217,6 +225,8 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         hasPin = settings.pinHash.isNotEmpty(),
         hasSeenWelcome = settings.hasSeenWelcome,
         useDynamicColor = settings.useDynamicColor,
+        pitchBlackMode = settings.pitchBlackMode,
+        blockScreenshots = settings.blockScreenshots,
         totalStored = 0,
     )
 
@@ -250,18 +260,35 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         analyticsJob?.cancel()
         analyticsJob = viewModelScope.launch {
             val now = System.currentTimeMillis()
-            val since = now - days * 24L * 60L * 60L * 1000L
             val excluded = settings.hiddenPackages
             val trusted = settings.trustedSenders
             _analytics.value = withContext(Dispatchers.IO) {
                 val zone = java.time.ZoneId.systemDefault()
-                val endDate = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-                val startDate = endDate.minusDays((days - 1).coerceAtLeast(0).toLong())
+                val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+                val (since, until, startDate, endDate) = when (days) {
+                    1 -> {
+                        val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
+                        WindowBounds(start, now, today, today)
+                    }
+                    -1 -> {
+                        val yesterday = today.minusDays(1)
+                        val start = yesterday.atStartOfDay(zone).toInstant().toEpochMilli()
+                        val end = today.atStartOfDay(zone).toInstant().toEpochMilli() - 1L
+                        WindowBounds(start, end, yesterday, yesterday)
+                    }
+                    0 -> {
+                        WindowBounds(0L, now, today.minusDays(29), today)
+                    }
+                    else -> {
+                        val start = now - days * 24L * 60L * 60L * 1000L
+                        WindowBounds(start, now, today.minusDays((days - 1).coerceAtLeast(0).toLong()), today)
+                    }
+                }
                 val windowRecords = db.exportMatching(
                     HistoryFilter(
                         excludedPackages = excluded,
-                        from = since,
-                        to = now,
+                        from = if (since > 0L) since else null,
+                        to = until,
                     ),
                 )
                 val signalMap = SignalKind.entries.associateWith { 0 }.toMutableMap()
@@ -272,6 +299,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 val appLabels = mutableMapOf<String, String>()
                 var quiet = 0
                 var flagged = 0
+                var earliestDate: java.time.LocalDate? = null
 
                 windowRecords.forEach { rec ->
                     val kind = NotificationClassifier.classify(rec)
@@ -281,7 +309,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
                     val zoned = java.time.Instant.ofEpochMilli(rec.postedAt).atZone(zone)
                     hourly[zoned.hour]++
-                    val dayKey = zoned.toLocalDate().toString()
+                    val localDate = zoned.toLocalDate()
+                    if (earliestDate == null || localDate.isBefore(earliestDate)) {
+                        earliestDate = localDate
+                    }
+                    val dayKey = localDate.toString()
                     rawDaily[dayKey] = (rawDaily[dayKey] ?: 0) + 1
                     val dow = zoned.dayOfWeek
                     weekdayCounts[dow] = (weekdayCounts[dow] ?: 0) + 1
@@ -295,8 +327,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
 
+                val effectiveStart = if (days == 0 && earliestDate != null && earliestDate!!.isAfter(today.minusDays(89))) {
+                    earliestDate!!
+                } else {
+                    startDate
+                }
                 val filledDaily = buildList {
-                    var cursor = startDate
+                    var cursor = effectiveStart
                     while (!cursor.isAfter(endDate)) {
                         val key = cursor.toString()
                         add(key to (rawDaily[key] ?: 0))
@@ -392,9 +429,22 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showFlaggedOnly(windowDays: Int? = null) {
         val now = System.currentTimeMillis()
-        val from = windowDays?.let { now - it * 24L * 60L * 60L * 1000L }
-        val to = windowDays?.let { now }
-        _activeDateLabel.value = windowDays?.let { "Last ${it}d" }
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val (from, to, label) = when (windowDays) {
+            null, 0 -> Triple(null, null, null)
+            1 -> Triple(today.atStartOfDay(zone).toInstant().toEpochMilli(), now, "Today")
+            -1 -> {
+                val yesterday = today.minusDays(1)
+                Triple(
+                    yesterday.atStartOfDay(zone).toInstant().toEpochMilli(),
+                    today.atStartOfDay(zone).toInstant().toEpochMilli() - 1L,
+                    "Yesterday",
+                )
+            }
+            else -> Triple(now - windowDays * 24L * 60L * 60L * 1000L, now, "Last ${windowDays}d")
+        }
+        _activeDateLabel.value = label
         _filter.value = HistoryFilter(
             excludedPackages = settings.hiddenPackages,
             trustedSenders = settings.trustedSenders,
@@ -600,6 +650,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setUseDynamicColor(value: Boolean) = update { settings.useDynamicColor = value }
 
+    fun setPitchBlackMode(value: Boolean) = update { settings.pitchBlackMode = value }
+
+    fun setBlockScreenshots(value: Boolean) = update { settings.blockScreenshots = value }
+
     // ------------------------------------------------------------------ apps
 
     private val _installedApps = MutableStateFlow<List<InstalledApp>>(emptyList())
@@ -608,9 +662,12 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val _appRules = MutableStateFlow<Map<String, TrackMode>>(emptyMap())
     val appRules: StateFlow<Map<String, TrackMode>> = _appRules.asStateFlow()
 
+    private val _appTotals = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val appTotals: StateFlow<Map<String, Int>> = _appTotals.asStateFlow()
+
     fun refreshApps() {
         viewModelScope.launch {
-            val (apps, rules) = withContext(Dispatchers.IO) {
+            val (apps, rules, totals) = withContext(Dispatchers.IO) {
                 val launcherApps = catalog.installedApps()
                 val knownPkgs = launcherApps.mapTo(HashSet()) { it.packageName }
                 val vaultExtras = db.packagesInVault()
@@ -623,10 +680,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 val combined = (launcherApps + vaultExtras).sortedBy { it.label.lowercase() }
-                combined to settings.allRules()
+                val counts = db.topApps(since = 0L, limit = 500, excludedPackages = emptySet())
+                    .associate { it.packageName to it.count }
+                Triple(combined, settings.allRules(), counts)
             }
             _installedApps.value = apps
             _appRules.value = rules
+            _appTotals.value = totals
         }
     }
 
@@ -642,6 +702,20 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         refreshSettings()
     }
 }
+
+private data class SummaryCounts(
+    val total: Int,
+    val today: Int,
+    val revoked: Int,
+    val todayHourly: IntArray,
+)
+
+private data class WindowBounds(
+    val since: Long,
+    val until: Long,
+    val startDate: java.time.LocalDate,
+    val endDate: java.time.LocalDate,
+)
 
 /** Everything the Analytics screen draws. */
 data class AnalyticsState(

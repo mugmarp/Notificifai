@@ -8,10 +8,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.notifvault.app.ui.VaultViewModel
+import com.notifvault.app.ui.components.LocalDockBottomPadding
 import com.notifvault.app.ui.components.Pill
 import com.notifvault.app.ui.components.SectionCard
 import com.notifvault.app.ui.components.SettingRow
@@ -93,9 +100,16 @@ fun SettingsScreen(
     val retentionLabel = if (settings.retentionDays <= 0) "Forever" else "${settings.retentionDays}d"
     val capLabel = if (settings.maxStored <= 0) "Unlimited" else "${settings.maxStored}"
     val storageSummary = "${settings.totalStored} stored · $retentionLabel / $capLabel"
-    val appearanceSummary = if (settings.useDynamicColor) "Dynamic wallpaper" else "Obsidian Blue"
+    val appearanceSummary = when {
+        settings.useDynamicColor -> "Dynamic wallpaper"
+        settings.pitchBlackMode -> "OLED Pitch Black"
+        else -> "Abyssal Ink · Obsidian Blue"
+    }
+    val dockPadding = LocalDockBottomPadding.current +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -202,6 +216,7 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
             )
+            Spacer(modifier = Modifier.height(dockPadding))
         }
     }
 }
@@ -286,7 +301,10 @@ internal fun SettingsSubscreenScaffold(
     onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val dockPadding = LocalDockBottomPadding.current +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -331,7 +349,9 @@ internal fun SettingsSubscreenScaffold(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content,
-        )
+        ) {
+            content()
+            Spacer(modifier = Modifier.height(dockPadding))
+        }
     }
 }

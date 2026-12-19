@@ -91,4 +91,11 @@ class ExporterAndModelsTest {
         assertEquals(TrackMode.ALWAYS, TrackMode.fromName("UNKNOWN_VALUE"))
         assertEquals(TrackMode.ALWAYS, TrackMode.fromName(null))
     }
+
+    @Test
+    fun `formatOtpSpaced groups six and eight digit codes cleanly`() {
+        assertEquals("4829", com.notifvault.app.ui.theme.formatOtpSpaced("4829"))
+        assertEquals("482 910", com.notifvault.app.ui.theme.formatOtpSpaced("482910"))
+        assertEquals("4829 1034", com.notifvault.app.ui.theme.formatOtpSpaced("48291034"))
+    }
 }

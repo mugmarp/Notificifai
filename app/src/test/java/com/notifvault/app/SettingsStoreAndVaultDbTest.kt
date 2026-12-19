@@ -103,6 +103,16 @@ class SettingsStoreAndVaultDbTest {
         assertTrue(settings.useDynamicColor)
         settings.useDynamicColor = false
 
+        assertFalse(settings.pitchBlackMode)
+        settings.pitchBlackMode = true
+        assertTrue(settings.pitchBlackMode)
+        settings.pitchBlackMode = false
+
+        assertFalse(settings.blockScreenshots)
+        settings.blockScreenshots = true
+        assertTrue(settings.blockScreenshots)
+        settings.blockScreenshots = false
+
         settings.trustedSenders = setOf("com.example|bank")
         assertEquals(setOf("com.example|bank"), settings.trustedSenders)
         settings.trustedSenders = emptySet()

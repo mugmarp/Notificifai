@@ -1,6 +1,8 @@
 package com.notifvault.app.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,16 +10,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
@@ -32,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -47,21 +56,24 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.notifvault.app.data.NotificationRecord
 import com.notifvault.app.ui.VaultViewModel
 import com.notifvault.app.ui.components.EmptyState
+import com.notifvault.app.ui.components.LocalDockBottomPadding
 import com.notifvault.app.ui.components.Pill
 import com.notifvault.app.ui.components.TimeFormat
 import com.notifvault.app.ui.components.VaultSearchField
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
+import com.notifvault.app.ui.theme.MonoFontFamily
 import com.notifvault.app.util.SignalKind
 import kotlinx.coroutines.delay
 
@@ -79,6 +91,7 @@ fun HistoryScreen(
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val matchCount by viewModel.matchCount.collectAsStateWithLifecycle()
     val todayCount by viewModel.todayCount.collectAsStateWithLifecycle()
+    val todayHourly by viewModel.todayHourly.collectAsStateWithLifecycle()
     val revokedCount by viewModel.revokedCount.collectAsStateWithLifecycle()
     val hasMore by viewModel.hasMore.collectAsStateWithLifecycle()
     val paging by viewModel.paging.collectAsStateWithLifecycle()
@@ -86,11 +99,12 @@ fun HistoryScreen(
     val filterJumpEvent by viewModel.filterJumpEvent.collectAsStateWithLifecycle()
     val colors = LocalNoticifaiColors.current
     val context = LocalContext.current
+    val dockPadding = LocalDockBottomPadding.current +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     var searchText by rememberSaveable { mutableStateOf(filter.text) }
     var showAppFilter by remember { mutableStateOf(false) }
     var showDateFilter by remember { mutableStateOf(false) }
-    var showAskSheet by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<NotificationRecord?>(null) }
     var confirmClearAll by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -127,6 +141,7 @@ fun HistoryScreen(
     val visibleRecords = records
 
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -252,32 +267,6 @@ fun HistoryScreen(
                 placeholder = "Search notifications, senders, apps",
                 testTag = "history_search_input",
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                trailingAction = {
-                    IconButton(
-                        onClick = { showAskSheet = true },
-                        modifier = Modifier.testTag("ask_noticifai_button"),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.accentTintSurface, RoundedCornerShape(10.dp))
-                                .border(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-                                    RoundedCornerShape(10.dp),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = "Ask Noticifai",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                },
             )
 
             FilterChipRow(
@@ -309,12 +298,13 @@ fun HistoryScreen(
 
                 visibleRecords.isEmpty() -> {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        HistoryHeroSummary(
+                        DailyPulseRibbon(
                             todayCount = todayCount,
                             totalStored = settings.totalStored,
                             matchCount = matchCount,
                             filterActive = filter.isActive,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            todayHourly = todayHourly,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         )
                         EmptyState(
                             icon = if (filter.isActive) Icons.Filled.Search else Icons.Filled.Inbox,
@@ -333,20 +323,20 @@ fun HistoryScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 14.dp,
+                        start = 12.dp,
                         end = 14.dp,
                         top = 4.dp,
-                        bottom = 24.dp,
+                        bottom = dockPadding + 16.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item(key = "hero") {
-                        HistoryHeroSummary(
+                        DailyPulseRibbon(
                             todayCount = todayCount,
                             totalStored = settings.totalStored,
                             matchCount = matchCount,
                             filterActive = filter.isActive,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                            todayHourly = todayHourly,
+                            modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 8.dp),
                         )
                     }
 
@@ -355,7 +345,7 @@ fun HistoryScreen(
                             RecoveredMessagesCard(
                                 count = revokedCount,
                                 onClick = { viewModel.showRevokedOnly() },
-                                modifier = Modifier.padding(bottom = 4.dp),
+                                modifier = Modifier.padding(start = 2.dp, bottom = 8.dp),
                             )
                         }
                     }
@@ -367,24 +357,34 @@ fun HistoryScreen(
                         val header = TimeFormat.dayHeader(record.postedAt)
                         val prevHeader = visibleRecords.getOrNull(index - 1)
                             ?.let { TimeFormat.dayHeader(it.postedAt) }
-                        if (index == 0 || header != prevHeader) {
+                        val nextHeader = visibleRecords.getOrNull(index + 1)
+                            ?.let { TimeFormat.dayHeader(it.postedAt) }
+                        val isFirstInGroup = index == 0 || header != prevHeader
+                        val isLastInGroup = index == visibleRecords.lastIndex || header != nextHeader
+                        if (isFirstInGroup) {
                             Text(
                                 text = header.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    letterSpacing = 1.1.sp,
+                                ),
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(
-                                    top = if (index == 0) 2.dp else 10.dp,
-                                    bottom = 2.dp,
-                                    start = 2.dp,
+                                    top = if (index == 0) 2.dp else 12.dp,
+                                    bottom = 6.dp,
+                                    start = 4.dp,
                                 ),
                             )
                         }
                         NotificationRow(
                             record = record,
                             trustedSenders = settings.trustedSenders,
+                            isFirstInGroup = isFirstInGroup,
+                            isLastInGroup = isLastInGroup,
                             onClick = { detail = record },
                             onToggleStar = { viewModel.toggleStar(record) },
+                            onToggleRead = { viewModel.toggleRead(record) },
                         )
                     }
 
@@ -447,6 +447,10 @@ fun HistoryScreen(
                 }
                 showDateFilter = false
             },
+            onSelectRange = { label, from, to ->
+                viewModel.setDateRange(from, to, label)
+                showDateFilter = false
+            },
             onDismiss = { showDateFilter = false },
         )
     }
@@ -484,20 +488,6 @@ fun HistoryScreen(
         )
     }
 
-    if (showAskSheet) {
-        AskSheet(
-            onAsk = { viewModel.askOffline(it) },
-            onOpenRecord = { rec ->
-                showAskSheet = false
-                detail = rec
-            },
-            onApplyFilter = { suggested, dateLabel ->
-                viewModel.applyAssistantFilter(suggested, dateLabel)
-            },
-            onDismiss = { showAskSheet = false },
-        )
-    }
-
     if (confirmClearAll) {
         ConfirmClearAllSheet(
             totalStored = settings.totalStored,
@@ -518,38 +508,105 @@ fun HistoryScreen(
     }
 }
 
+/**
+ * Compact Daily Pulse Ribbon giving instant telemetry without eating above-the-fold space:
+ * tabular "+N today", stored total (or match ratio), and a crisp 24-hour micro-sparkline.
+ */
 @Composable
-private fun HistoryHeroSummary(
+private fun DailyPulseRibbon(
     todayCount: Int,
     totalStored: Int,
     matchCount: Int,
     filterActive: Boolean,
+    todayHourly: IntArray,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    val colors = LocalNoticifaiColors.current
+    val primary = MaterialTheme.colorScheme.primary
+    val muted = colors.hairlineBorder
+    val currentHour = remember { java.time.LocalTime.now().hour }
+
+    Surface(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = colors.cardSurface,
+        border = BorderStroke(1.dp, colors.hairlineBorder),
     ) {
-        val noun = if (todayCount == 1) "notification" else "notifications"
-        val headline = buildAnnotatedString {
-            append("$todayCount $noun\n")
-            withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) {
-                append("kept today.")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(primary),
+                )
+                Text(
+                    text = "+$todayCount",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    color = primary,
+                )
+                Text(
+                    text = if (filterActive) {
+                        "today · $matchCount / $totalStored"
+                    } else {
+                        "today · $totalStored stored"
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = MonoFontFamily,
+                        fontFeatureSettings = "tnum",
+                        fontSize = 11.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+
+            // 24-hour micro-sparkline showing today's arrival cadence at a glance.
+            Canvas(
+                modifier = Modifier
+                    .width(72.dp)
+                    .height(18.dp),
+            ) {
+                val maxVal = (todayHourly.maxOrNull() ?: 0).coerceAtLeast(1)
+                val barCount = 24
+                val step = size.width / barCount
+                val barWidth = (step * 0.58f).coerceAtLeast(1.5f)
+                for (h in 0 until barCount) {
+                    val count = todayHourly.getOrElse(h) { 0 }
+                    val fraction = count.toFloat() / maxVal.toFloat()
+                    val barHeight = if (count > 0) {
+                        (size.height * fraction).coerceAtLeast(3f)
+                    } else {
+                        2f
+                    }
+                    val color = when {
+                        h == currentHour && count > 0 -> primary
+                        count > 0 -> primary.copy(alpha = 0.55f)
+                        h <= currentHour -> muted
+                        else -> muted.copy(alpha = 0.35f)
+                    }
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(x = h * step, y = size.height - barHeight),
+                        size = Size(width = barWidth, height = barHeight),
+                        cornerRadius = CornerRadius(1.5f, 1.5f),
+                    )
+                }
             }
         }
-        Text(
-            text = headline,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = if (filterActive) {
-                "$matchCount matching · $totalStored stored total"
-            } else {
-                "$totalStored stored locally"
-            },
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

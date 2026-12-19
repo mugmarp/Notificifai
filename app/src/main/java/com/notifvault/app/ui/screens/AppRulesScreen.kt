@@ -1,22 +1,30 @@
 package com.notifvault.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -46,21 +54,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.notifvault.app.data.InstalledApp
 import com.notifvault.app.data.TrackMode
 import com.notifvault.app.ui.VaultViewModel
 import com.notifvault.app.ui.components.AppIcon
 import com.notifvault.app.ui.components.EmptyState
+import com.notifvault.app.ui.components.LocalDockBottomPadding
 import com.notifvault.app.ui.components.Pill
 import com.notifvault.app.ui.components.VaultSearchField
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
+import com.notifvault.app.ui.theme.MonoFontFamily
 
 private enum class AppCategoryFilter(val label: String) {
     ALL("All"),
@@ -68,6 +80,14 @@ private enum class AppCategoryFilter(val label: String) {
     SYSTEM("System"),
     CUSTOM("Custom"),
     HIDDEN("Hidden"),
+}
+
+private enum class AppSortOrder(val label: String) {
+    MOST("Most"),
+    NAME("A–Z"),
+    LEAST("Least");
+
+    fun next(): AppSortOrder = entries[(ordinal + 1) % entries.size]
 }
 
 /**
@@ -79,7 +99,10 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val apps by viewModel.installedApps.collectAsStateWithLifecycle()
     val rules by viewModel.appRules.collectAsStateWithLifecycle()
+    val appTotals by viewModel.appTotals.collectAsStateWithLifecycle()
     val colors = LocalNoticifaiColors.current
+    val dockPadding = LocalDockBottomPadding.current +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LaunchedEffect(Unit) {
         viewModel.refreshApps()
@@ -87,13 +110,17 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
 
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(AppCategoryFilter.ALL) }
+    var sortOrder by remember { mutableStateOf(AppSortOrder.MOST) }
 
     val customCount = remember(rules, settings.hiddenPackages) {
         (rules.filterValues { it != TrackMode.ALWAYS }.keys + settings.hiddenPackages).size
     }
+    val maxAlerts = remember(appTotals) {
+        (appTotals.values.maxOrNull() ?: 0).coerceAtLeast(1)
+    }
 
-    val filtered = remember(apps, query, category, rules, settings.hiddenPackages) {
-        apps.asSequence()
+    val filtered = remember(apps, query, category, rules, settings.hiddenPackages, appTotals, sortOrder) {
+        val base = apps.asSequence()
             .filter { app ->
                 when (category) {
                     AppCategoryFilter.ALL -> true
@@ -109,14 +136,19 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
                     app.label.contains(query, ignoreCase = true) ||
                     app.packageName.contains(query, ignoreCase = true)
             }
-            .sortedWith(
-                compareBy<InstalledApp> { it.isSystem }
-                    .thenBy { it.label.lowercase() },
-            )
-            .toList()
+        val comparator = when (sortOrder) {
+            AppSortOrder.MOST -> compareByDescending<InstalledApp> { appTotals[it.packageName] ?: 0 }
+                .thenBy { it.isSystem }
+                .thenBy { it.label.lowercase() }
+            AppSortOrder.NAME -> compareBy<InstalledApp> { it.label.lowercase() }
+            AppSortOrder.LEAST -> compareBy<InstalledApp> { appTotals[it.packageName] ?: 0 }
+                .thenBy { it.label.lowercase() }
+        }
+        base.sortedWith(comparator).toList()
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -162,7 +194,39 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                FilterChip(
+                    selected = true,
+                    onClick = { sortOrder = sortOrder.next() },
+                    shape = CircleShape,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = sortOrder.label,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = colors.accentTintSurface,
+                        selectedLabelColor = colors.accentTintContent,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = true,
+                        selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    ),
+                    modifier = Modifier
+                        .semantics { contentDescription = "Sort apps: ${sortOrder.label}. Tap to cycle." }
+                        .testTag("apps_sort_cycler"),
+                )
                 AppCategoryFilter.entries.forEach { option ->
                     val selected = category == option
                     FilterChip(
@@ -204,13 +268,16 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
                         start = 14.dp,
                         end = 14.dp,
                         top = 4.dp,
-                        bottom = 24.dp,
+                        bottom = dockPadding + 16.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(items = filtered, key = { it.packageName }) { app ->
+                        val count = appTotals[app.packageName] ?: 0
                         AppRuleRow(
                             app = app,
+                            alertCount = count,
+                            noiseFraction = count.toFloat() / maxAlerts.toFloat(),
                             mode = rules[app.packageName] ?: TrackMode.ALWAYS,
                             hidden = app.packageName in settings.hiddenPackages,
                             onModeChange = { mode ->
@@ -228,6 +295,8 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
 @Composable
 private fun AppRuleRow(
     app: InstalledApp,
+    alertCount: Int,
+    noiseFraction: Float,
     mode: TrackMode,
     hidden: Boolean,
     onModeChange: (TrackMode) -> Unit,
@@ -298,13 +367,49 @@ private fun AppRuleRow(
                         )
                     }
                 }
-                Text(
-                    text = app.packageName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = app.packageName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (alertCount > 0) {
+                        Text(
+                            text = "$alertCount",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontFeatureSettings = "tnum",
+                                fontSize = 11.sp,
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                if (alertCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 3.dp)
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(colors.cardSurfaceElevated),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(noiseFraction.coerceIn(0.05f, 1f))
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)),
+                        )
+                    }
+                }
             }
 
             Box {

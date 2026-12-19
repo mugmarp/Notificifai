@@ -48,17 +48,23 @@ data class NoticifaiExtendedColors(
 )
 
 private val DarkExtendedColors = NoticifaiExtendedColors(
-    cardSurface = Color(0xFF14171D),
-    cardSurfaceElevated = Color(0xFF1B1F27),
-    hairlineBorder = Color(0xFF262C36),
+    cardSurface = Color(0xFF0F141C),
+    cardSurfaceElevated = Color(0xFF151C27),
+    hairlineBorder = Color(0xFF1E2736),
     accent = Color(0xFF60A5FA),
     onAccent = Color(0xFF061B38),
-    accentTintSurface = Color(0xFF1B2942),
+    accentTintSurface = Color(0xFF14243A),
     accentTintContent = Color(0xFF93C5FD),
     // Cool crimson-rose keeps Scam Guard / destructive states unmistakably distinct from blue.
-    dangerSurface = Color(0xFF2D1219),
+    dangerSurface = Color(0xFF281018),
     dangerBorder = Color(0xFF8C2A3E),
     dangerContent = Color(0xFFFF4D6A),
+)
+
+private val PitchBlackExtendedColors = DarkExtendedColors.copy(
+    cardSurface = Color(0xFF0A0D12),
+    cardSurfaceElevated = Color(0xFF11161F),
+    hairlineBorder = Color(0xFF1C2330),
 )
 
 private val LightExtendedColors = NoticifaiExtendedColors(
@@ -73,6 +79,16 @@ private val LightExtendedColors = NoticifaiExtendedColors(
     dangerBorder = Color(0xFFFDA4AF),
     dangerContent = Color(0xFFBE123C),
 )
+
+/** Tabular monospace family for timestamps, OTP digits, counts, and encryption specs. */
+val MonoFontFamily: FontFamily = FontFamily.Monospace
+
+/** Groups 6+ digit verification codes (e.g. "482910" -> "482 910") for faster visual scanning. */
+fun formatOtpSpaced(code: String): String = when {
+    code.length == 6 -> "${code.substring(0, 3)} ${code.substring(3)}"
+    code.length == 8 -> "${code.substring(0, 4)} ${code.substring(4)}"
+    else -> code
+}
 
 val LocalNoticifaiColors = staticCompositionLocalOf { DarkExtendedColors }
 
@@ -111,40 +127,51 @@ private val NoticifaiLight = lightColorScheme(
 private val NoticifaiDark = darkColorScheme(
     primary = Color(0xFF60A5FA),
     onPrimary = Color(0xFF061B38),
-    primaryContainer = Color(0xFF1B2942),
+    primaryContainer = Color(0xFF14243A),
     onPrimaryContainer = Color(0xFFBFDBFE),
     secondary = Color(0xFF93C5FD),
     onSecondary = Color(0xFF08203F),
-    secondaryContainer = Color(0xFF1F2633),
+    secondaryContainer = Color(0xFF1B2330),
     onSecondaryContainer = Color(0xFFDCE3EE),
     tertiary = Color(0xFF7FD1E8),
     onTertiary = Color(0xFF062530),
-    tertiaryContainer = Color(0xFF16323E),
+    tertiaryContainer = Color(0xFF132D38),
     onTertiaryContainer = Color(0xFFCFF3FC),
-    background = Color(0xFF0B0D10),
-    onBackground = Color(0xFFF2F4F8),
-    surface = Color(0xFF0B0D10),
-    onSurface = Color(0xFFF2F4F8),
-    surfaceVariant = Color(0xFF1F242E),
-    onSurfaceVariant = Color(0xFF98A1B3),
-    surfaceContainerLowest = Color(0xFF0B0D10),
-    surfaceContainerLow = Color(0xFF14171D),
-    surfaceContainer = Color(0xFF161A22),
-    surfaceContainerHigh = Color(0xFF1B1F27),
-    surfaceContainerHighest = Color(0xFF232934),
-    outline = Color(0xFF5A6272),
-    outlineVariant = Color(0xFF262C36),
+    background = Color(0xFF080B10),
+    onBackground = Color(0xFFF1F5F9),
+    surface = Color(0xFF080B10),
+    onSurface = Color(0xFFF1F5F9),
+    surfaceVariant = Color(0xFF171E2A),
+    onSurfaceVariant = Color(0xFF8B96A9),
+    surfaceContainerLowest = Color(0xFF080B10),
+    surfaceContainerLow = Color(0xFF0F141C),
+    surfaceContainer = Color(0xFF111620),
+    surfaceContainerHigh = Color(0xFF151C27),
+    surfaceContainerHighest = Color(0xFF1E2634),
+    outline = Color(0xFF535E70),
+    outlineVariant = Color(0xFF1E2736),
     error = Color(0xFFFF4D6A),
     onError = Color.White,
-    errorContainer = Color(0xFF2D1219),
+    errorContainer = Color(0xFF281018),
     onErrorContainer = Color(0xFFFFD6DE),
+)
+
+private val NoticifaiPitchBlack = NoticifaiDark.copy(
+    background = Color(0xFF000000),
+    surface = Color(0xFF000000),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF0A0D12),
+    surfaceContainer = Color(0xFF0D1118),
+    surfaceContainerHigh = Color(0xFF11161F),
+    surfaceContainerHighest = Color(0xFF181F2B),
+    outlineVariant = Color(0xFF1C2330),
 )
 
 val NoticifaiShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(22.dp),
     extraLarge = RoundedCornerShape(28.dp),
 )
 
@@ -233,12 +260,15 @@ fun NotificationVaultTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     /** Uses the wallpaper-derived palette on Android 12+ when enabled in Settings. */
     dynamicColor: Boolean = false,
+    /** Switches dark mode background to true #000000 for OLED panels. */
+    pitchBlack: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val colorScheme = when {
         useDynamic -> if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        darkTheme && pitchBlack -> NoticifaiPitchBlack
         darkTheme -> NoticifaiDark
         else -> NoticifaiLight
     }
@@ -256,6 +286,8 @@ fun NotificationVaultTheme(
             dangerBorder = colorScheme.error.copy(alpha = 0.55f),
             dangerContent = colorScheme.error,
         )
+    } else if (darkTheme && pitchBlack) {
+        PitchBlackExtendedColors
     } else if (darkTheme) {
         DarkExtendedColors
     } else {

@@ -199,6 +199,14 @@ class SettingsStore private constructor(context: Context) {
         get() = prefs.getBoolean(KEY_USE_DYNAMIC_COLOR, false)
         set(value) = prefs.edit().putBoolean(KEY_USE_DYNAMIC_COLOR, value).apply()
 
+    var pitchBlackMode: Boolean
+        get() = prefs.getBoolean(KEY_PITCH_BLACK, false)
+        set(value) = prefs.edit().putBoolean(KEY_PITCH_BLACK, value).apply()
+
+    var blockScreenshots: Boolean
+        get() = prefs.getBoolean(KEY_BLOCK_SCREENSHOTS, false)
+        set(value) = prefs.edit().putBoolean(KEY_BLOCK_SCREENSHOTS, value).apply()
+
     /** Last time the retention sweep ran, so it costs at most one query an hour. */
     var lastSweepAt: Long
         get() = prefs.getLong(KEY_LAST_SWEEP, 0L)
@@ -223,6 +231,8 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_LOCKOUT_UNTIL = "lockout_until"
         private const val KEY_SEEN_WELCOME = "seen_welcome"
         private const val KEY_USE_DYNAMIC_COLOR = "use_dynamic_color"
+        private const val KEY_PITCH_BLACK = "pitch_black_mode"
+        private const val KEY_BLOCK_SCREENSHOTS = "block_screenshots"
         private const val KEY_LAST_SWEEP = "last_sweep"
 
         @Volatile

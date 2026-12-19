@@ -54,6 +54,22 @@ fun SettingsAppearanceScreen(
                     )
                 },
             )
+            SettingRow(
+                title = "OLED pitch black",
+                subtitle = if (settings.useDynamicColor) {
+                    "Turn off dynamic colors to use true #000000 dark mode"
+                } else {
+                    "Pure black base for OLED screens"
+                },
+                trailing = {
+                    Switch(
+                        checked = settings.pitchBlackMode,
+                        onCheckedChange = viewModel::setPitchBlackMode,
+                        enabled = !settings.useDynamicColor,
+                        modifier = Modifier.testTag("pitch_black_switch"),
+                    )
+                },
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

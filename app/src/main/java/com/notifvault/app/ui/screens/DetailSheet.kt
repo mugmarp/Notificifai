@@ -204,7 +204,11 @@ internal fun DetailSheet(
                                     .padding(end = 6.dp)
                                     .size(16.dp),
                             )
-                            Text("Copy code $otp")
+                            Text(
+                                text = "Copy code ${com.notifvault.app.ui.theme.formatOtpSpaced(otp)}",
+                                fontFamily = com.notifvault.app.ui.theme.MonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
                 }

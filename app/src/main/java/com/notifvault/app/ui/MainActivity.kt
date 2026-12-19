@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,17 +34,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,8 +69,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.notifvault.app.data.NotificationRecord
+import com.notifvault.app.ui.components.DockTabItem
+import com.notifvault.app.ui.components.LocalDockBottomPadding
+import com.notifvault.app.ui.components.SplitBezelDock
 import com.notifvault.app.ui.screens.AnalyticsScreen
 import com.notifvault.app.ui.screens.AppRulesScreen
+import com.notifvault.app.ui.screens.AskSheet
+import com.notifvault.app.ui.screens.DetailSheet
 import com.notifvault.app.ui.screens.HistoryScreen
 import com.notifvault.app.ui.screens.LockScreen
 import com.notifvault.app.ui.screens.SettingsAppearanceScreen
@@ -97,7 +101,10 @@ class MainActivity : FragmentActivity() {
         setContent {
             val viewModel: VaultViewModel = viewModel()
             val settings by viewModel.settingsState.collectAsStateWithLifecycle()
-            NotificationVaultTheme(dynamicColor = settings.useDynamicColor) {
+            NotificationVaultTheme(
+                dynamicColor = settings.useDynamicColor,
+                pitchBlack = settings.pitchBlackMode,
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -232,17 +239,18 @@ private fun VaultRoot(viewModel: VaultViewModel) {
         (settings.hasPin || settings.biometricUnlockEnabled)
 
     // Prevent screenshots and Recents switcher thumbnails from leaking private notifications
-    // or OTP codes whenever App Lock is active.
+    // or OTP codes whenever App Lock or the independent screenshot shield is enabled.
+    val secureWindow = lockActive || settings.blockScreenshots
     val activity = context as? FragmentActivity
-    DisposableEffect(activity, lockActive) {
+    DisposableEffect(activity, secureWindow) {
         val window = activity?.window
-        if (window != null && lockActive) {
+        if (window != null && secureWindow) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         onDispose {
-            if (window != null && lockActive) {
+            if (window != null && secureWindow) {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
         }
@@ -273,152 +281,183 @@ private fun VaultRoot(viewModel: VaultViewModel) {
 
     // ---------------------------------------------------------------- layout
 
-    Scaffold(
-        bottomBar = {
-            Column {
-                HorizontalDivider(color = colors.hairlineBorder, thickness = 1.dp)
-                NavigationBar(
-                    containerColor = colors.cardSurface,
-                    tonalElevation = 0.dp,
-                ) {
-                    Tab.entries.forEach { tab ->
-                        val selected = currentRoute?.hierarchy?.any { dest ->
-                            dest.route == tab.route ||
-                                (tab == Tab.Settings && dest.route?.startsWith("${Tab.Settings.route}/") == true)
-                        } == true
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navController.navigate(tab.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                indicatorColor = colors.accentTintSurface,
-                                selectedIconColor = colors.accentTintContent,
-                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                            modifier = Modifier.testTag("nav_${tab.route}"),
-                        )
-                    }
-                }
-            }
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = innerPadding.calculateBottomPadding()),
-        ) {
-            if (!accessGranted) {
-                GrantAccessBanner(
-                    onGrant = {
-                        pendingExternalFlow = true
-                        runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
-                            .onFailure { context.startActivity(NotificationAccess.appSettingsIntent(context)) }
-                    },
-                    modifier = Modifier.padding(top = innerPadding.calculateTopPadding()),
-                )
-            }
+    var showAskSheet by remember { mutableStateOf(false) }
+    var askDetail by remember { mutableStateOf<NotificationRecord?>(null) }
 
-            NavHost(
-                navController = navController,
-                startDestination = Tab.History.route,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .then(
-                        if (!accessGranted) Modifier.consumeWindowInsets(WindowInsets.statusBars)
-                        else Modifier,
-                    ),
-            ) {
-                composable(Tab.History.route) {
-                    HistoryScreen(
-                        viewModel = viewModel,
-                        accessGranted = accessGranted,
-                        onExportCsv = { startExport(Exporter.Format.CSV) },
-                        onExportJson = { startExport(Exporter.Format.JSON) },
-                    )
-                }
-                composable(Tab.Apps.route) {
-                    AppRulesScreen(viewModel = viewModel)
-                }
-                composable(Tab.Insights.route) {
-                    AnalyticsScreen(
-                        viewModel = viewModel,
-                        onOpenFlagged = { windowDays ->
-                            viewModel.showFlaggedOnly(windowDays)
-                            navController.navigate(Tab.History.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                    )
-                }
-                composable(Tab.Settings.route) {
-                    SettingsScreen(
-                        viewModel = viewModel,
-                        accessGranted = accessGranted,
-                        onOpenCapture = { navController.navigate(SettingsRoute.CAPTURE) },
-                        onOpenPrivacy = { navController.navigate(SettingsRoute.PRIVACY) },
-                        onOpenStorage = { navController.navigate(SettingsRoute.STORAGE) },
-                        onOpenAppearance = { navController.navigate(SettingsRoute.APPEARANCE) },
-                    )
-                }
-                composable(SettingsRoute.CAPTURE) {
-                    SettingsCaptureScreen(
-                        viewModel = viewModel,
-                        accessGranted = accessGranted,
-                        onGrantAccess = {
+    val navigateToTab: (Tab) -> Unit = { tab ->
+        navController.navigate(tab.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    val dockItems = Tab.entries.map { tab ->
+        val selected = currentRoute?.hierarchy?.any { dest ->
+            dest.route == tab.route ||
+                (tab == Tab.Settings && dest.route?.startsWith("${Tab.Settings.route}/") == true)
+        } == true
+        DockTabItem(
+            route = tab.route,
+            label = tab.label,
+            icon = tab.icon,
+            selected = selected,
+            onClick = { navigateToTab(tab) },
+        )
+    }
+
+    CompositionLocalProvider(LocalDockBottomPadding provides 96.dp) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (!accessGranted) {
+                    GrantAccessBanner(
+                        onGrant = {
                             pendingExternalFlow = true
                             runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
                                 .onFailure { context.startActivity(NotificationAccess.appSettingsIntent(context)) }
                         },
-                        onOpenApps = {
-                            navController.navigate(Tab.Apps.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        onBack = { navController.popBackStack() },
+                        modifier = Modifier.statusBarsPadding(),
                     )
                 }
-                composable(SettingsRoute.PRIVACY) {
-                    SettingsPrivacyScreen(
-                        viewModel = viewModel,
-                        onBack = { navController.popBackStack() },
-                    )
-                }
-                composable(SettingsRoute.STORAGE) {
-                    SettingsStorageScreen(
-                        viewModel = viewModel,
-                        onExportCsv = { startExport(Exporter.Format.CSV) },
-                        onExportJson = { startExport(Exporter.Format.JSON) },
-                        onBack = { navController.popBackStack() },
-                    )
-                }
-                composable(SettingsRoute.APPEARANCE) {
-                    SettingsAppearanceScreen(
-                        viewModel = viewModel,
-                        onBack = { navController.popBackStack() },
-                    )
+
+                NavHost(
+                    navController = navController,
+                    startDestination = Tab.History.route,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(
+                            if (!accessGranted) Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                            else Modifier,
+                        ),
+                ) {
+                    composable(Tab.History.route) {
+                        HistoryScreen(
+                            viewModel = viewModel,
+                            accessGranted = accessGranted,
+                            onExportCsv = { startExport(Exporter.Format.CSV) },
+                            onExportJson = { startExport(Exporter.Format.JSON) },
+                        )
+                    }
+                    composable(Tab.Apps.route) {
+                        AppRulesScreen(viewModel = viewModel)
+                    }
+                    composable(Tab.Insights.route) {
+                        AnalyticsScreen(
+                            viewModel = viewModel,
+                            onOpenFlagged = { windowDays ->
+                                viewModel.showFlaggedOnly(windowDays)
+                                navigateToTab(Tab.History)
+                            },
+                            onOpenRevoked = {
+                                viewModel.showRevokedOnly()
+                                navigateToTab(Tab.History)
+                            },
+                        )
+                    }
+                    composable(Tab.Settings.route) {
+                        SettingsScreen(
+                            viewModel = viewModel,
+                            accessGranted = accessGranted,
+                            onOpenCapture = { navController.navigate(SettingsRoute.CAPTURE) },
+                            onOpenPrivacy = { navController.navigate(SettingsRoute.PRIVACY) },
+                            onOpenStorage = { navController.navigate(SettingsRoute.STORAGE) },
+                            onOpenAppearance = { navController.navigate(SettingsRoute.APPEARANCE) },
+                        )
+                    }
+                    composable(SettingsRoute.CAPTURE) {
+                        SettingsCaptureScreen(
+                            viewModel = viewModel,
+                            accessGranted = accessGranted,
+                            onGrantAccess = {
+                                pendingExternalFlow = true
+                                runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
+                                    .onFailure { context.startActivity(NotificationAccess.appSettingsIntent(context)) }
+                            },
+                            onOpenApps = { navigateToTab(Tab.Apps) },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(SettingsRoute.PRIVACY) {
+                        SettingsPrivacyScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(SettingsRoute.STORAGE) {
+                        SettingsStorageScreen(
+                            viewModel = viewModel,
+                            onExportCsv = { startExport(Exporter.Format.CSV) },
+                            onExportJson = { startExport(Exporter.Format.JSON) },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(SettingsRoute.APPEARANCE) {
+                        SettingsAppearanceScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                 }
             }
+
+            SplitBezelDock(
+                items = dockItems,
+                onAskClick = { showAskSheet = true },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
+    }
+
+    if (showAskSheet) {
+        AskSheet(
+            onAsk = { viewModel.askOffline(it) },
+            onOpenRecord = { rec ->
+                showAskSheet = false
+                askDetail = rec
+            },
+            onApplyFilter = { suggested, dateLabel ->
+                showAskSheet = false
+                viewModel.applyAssistantFilter(suggested, dateLabel)
+                navigateToTab(Tab.History)
+            },
+            onDismiss = { showAskSheet = false },
+        )
+    }
+
+    askDetail?.let { record ->
+        DetailSheet(
+            record = record,
+            trustedSenders = settings.trustedSenders,
+            onDismiss = { askDetail = null },
+            onToggleStar = {
+                viewModel.toggleStar(record)
+                askDetail = record.copy(starred = !record.starred)
+            },
+            onToggleRead = {
+                viewModel.toggleRead(record)
+                askDetail = record.copy(isRead = !record.isRead)
+            },
+            onOpenApp = {
+                if (!viewModel.launchApp(record.packageName)) {
+                    Toast.makeText(context, "Cannot open this app", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDelete = {
+                viewModel.delete(record)
+                askDetail = null
+            },
+            onTrustSender = {
+                viewModel.trustSender(record)
+                Toast.makeText(context, "Added to safe senders", Toast.LENGTH_SHORT).show()
+            },
+            onUntrustSender = {
+                viewModel.untrustSender(record)
+                Toast.makeText(context, "Removed from safe senders", Toast.LENGTH_SHORT).show()
+            },
+        )
     }
 }
 

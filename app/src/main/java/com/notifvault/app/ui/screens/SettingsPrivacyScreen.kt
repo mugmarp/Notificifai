@@ -208,6 +208,24 @@ fun SettingsPrivacyScreen(
                         .testTag("remove_pin_button"),
                 ) { Text("Remove PIN") }
             }
+            val lockActive = settings.appLockEnabled &&
+                (settings.hasPin || settings.biometricUnlockEnabled)
+            SettingRow(
+                title = "Block screenshots & Recents",
+                subtitle = if (lockActive) {
+                    "Always on while App Lock is enabled"
+                } else {
+                    "Prevent screenshots and hide previews in Recents"
+                },
+                trailing = {
+                    Switch(
+                        checked = lockActive || settings.blockScreenshots,
+                        onCheckedChange = viewModel::setBlockScreenshots,
+                        enabled = !lockActive,
+                        modifier = Modifier.testTag("block_screenshots_switch"),
+                    )
+                },
+            )
         }
 
         SectionCard(

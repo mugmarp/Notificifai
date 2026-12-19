@@ -327,8 +327,11 @@ private fun AnswerCard(
                             ) {
                                 Icon(Icons.Filled.ContentCopy, null, Modifier.size(14.dp))
                                 Text(
-                                    text = "${otp.code} · ${otp.source}",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "${com.notifvault.app.ui.theme.formatOtpSpaced(otp.code)} · ${otp.source}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = com.notifvault.app.ui.theme.MonoFontFamily,
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

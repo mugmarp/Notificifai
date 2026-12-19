@@ -3,31 +3,39 @@ package com.notifvault.app.ui.screens
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.InsertChartOutlined
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -52,24 +61,39 @@ import com.notifvault.app.ui.AnalyticsState
 import com.notifvault.app.ui.VaultViewModel
 import com.notifvault.app.ui.components.AppIcon
 import com.notifvault.app.ui.components.EmptyState
+import com.notifvault.app.ui.components.LocalDockBottomPadding
 import com.notifvault.app.ui.components.SectionCard
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
+import com.notifvault.app.ui.theme.MonoFontFamily
 import kotlin.math.roundToInt
 
+private val WINDOW_OPTIONS = listOf(
+    1 to "Today",
+    -1 to "Yesterday",
+    7 to "7d",
+    30 to "30d",
+    0 to "All",
+)
+
 /**
- * Where the noise is coming from: which apps notify you most, when, and what Scam Guard caught.
+ * Where the noise is coming from: radial 24-hour rhythm, proportional signal ribbon,
+ * loudest apps, and Scam Guard / recovered counts.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnalyticsScreen(
     viewModel: VaultViewModel,
     onOpenFlagged: (windowDays: Int) -> Unit = {},
+    onOpenRevoked: () -> Unit = {},
 ) {
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+    val revokedCount by viewModel.revokedCount.collectAsStateWithLifecycle()
     val dbRevision by viewModel.dbRevision.collectAsStateWithLifecycle()
     val colors = LocalNoticifaiColors.current
     val context = LocalContext.current
+    val dockPadding = LocalDockBottomPadding.current +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LaunchedEffect(dbRevision, settings.hiddenPackages, settings.trustedSenders) {
         viewModel.refreshAnalytics(analytics.windowDays)
@@ -83,6 +107,7 @@ fun AnalyticsScreen(
     val maxAppCount = state.topApps.firstOrNull()?.count?.coerceAtLeast(1) ?: 1
 
     Scaffold(
+        contentWindowInsets = WindowInsets.statusBars,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -96,7 +121,7 @@ fun AnalyticsScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Last ${state.windowDays} days · Offline summary",
+                            text = analyticsWindowSubtitle(state.windowDays),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -113,16 +138,23 @@ fun AnalyticsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf(7, 30, 90).forEach { days ->
+                WINDOW_OPTIONS.forEach { (days, label) ->
                     val selected = state.windowDays == days
+                    val tagSuffix = when (days) {
+                        1 -> "today"
+                        -1 -> "yesterday"
+                        0 -> "all"
+                        else -> "${days}d"
+                    }
                     FilterChip(
                         selected = selected,
                         onClick = { viewModel.refreshAnalytics(days) },
                         shape = CircleShape,
-                        label = { Text("${days}d") },
+                        label = { Text(label) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
@@ -135,7 +167,7 @@ fun AnalyticsScreen(
                             borderColor = colors.hairlineBorder,
                             selectedBorderColor = MaterialTheme.colorScheme.primary,
                         ),
-                        modifier = Modifier.testTag("insights_window_${days}d"),
+                        modifier = Modifier.testTag("insights_window_$tagSuffix"),
                     )
                 }
             }
@@ -144,11 +176,19 @@ fun AnalyticsScreen(
                 EmptyState(
                     icon = Icons.Filled.InsertChartOutlined,
                     title = "Nothing to report yet",
-                    message = "Once notifications have been captured for a while, this " +
-                        "screen shows your busiest hours, top apps, and Scam Guard alerts.",
+                    message = "Once notifications have been captured for this window, this " +
+                        "screen shows your 24-hour rhythm, top apps, and Scam Guard alerts.",
                 )
                 return@Column
             }
+
+            val daySpan = when (state.windowDays) {
+                1, -1 -> 1
+                0 -> state.daily.size.coerceAtLeast(1)
+                else -> state.windowDays.coerceAtLeast(1)
+            }
+            val avgPerDay = state.totalInWindow.toFloat() / daySpan
+            val paceLabel = if (avgPerDay < 1f) "<1/d" else "~${avgPerDay.roundToInt()}/d"
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -156,13 +196,14 @@ fun AnalyticsScreen(
                     start = 14.dp,
                     end = 14.dp,
                     top = 6.dp,
-                    bottom = 24.dp,
+                    bottom = dockPadding + 16.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "hero") {
                     InsightsHeroCard(
                         state = state,
+                        paceLabel = paceLabel,
                         peakHour = peakHour,
                         onShareRecap = {
                             val shareText = buildRecapShareText(state, peakHour)
@@ -180,99 +221,77 @@ fun AnalyticsScreen(
                 }
 
                 item(key = "metrics") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        InsightStatCard(
-                            value = peakHour?.let { "%02d:00".format(it) } ?: "-",
-                            caption = "Busiest time",
-                            accent = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        InsightStatCard(
-                            value = state.busiestWeekday ?: "-",
-                            caption = "Busiest day",
-                            accent = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        InsightStatCard(
-                            value = state.flaggedCount.toString(),
-                            caption = if (state.flaggedCount > 0) "Flagged · View" else "Flagged alerts",
-                            accent = if (state.flaggedCount > 0) {
-                                colors.dangerContent
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            borderColor = if (state.flaggedCount > 0) {
-                                colors.dangerBorder
-                            } else {
-                                colors.hairlineBorder
-                            },
-                            containerColor = if (state.flaggedCount > 0) {
-                                colors.dangerSurface
-                            } else {
-                                colors.cardSurface
-                            },
-                            onClick = if (state.flaggedCount > 0) {
-                                { onOpenFlagged(state.windowDays) }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("insights_flagged_tile")
-                                .then(
-                                    if (state.flaggedCount > 0) {
-                                        Modifier.semantics {
-                                            contentDescription =
-                                                "${state.flaggedCount} flagged alerts in last ${state.windowDays} days. Open in History."
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        )
-                    }
-                }
-
-                item(key = "hourly") {
-                    SectionCard(
-                        title = "By hour of day",
-                        subtitle = "When notifications arrive across a typical day",
-                    ) {
-                        HourHistogram(hourly = state.hourly)
-                    }
-                }
-
-                if (state.daily.isNotEmpty()) {
-                    item(key = "daily") {
-                        SectionCard(
-                            title = "By day",
-                            subtitle = "Total captured per day, oldest first",
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            DailyBars(
-                                daily = state.daily,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(92.dp),
+                            InsightSpecTile(
+                                value = paceLabel,
+                                label = "Pace / day",
+                                accent = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = state.daily.first().first,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = state.daily.last().first,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            InsightSpecTile(
+                                value = peakHour?.let { "%02d:00".format(it) } ?: "--:--",
+                                label = "Peak hour",
+                                accent = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            InsightSpecTile(
+                                value = revokedCount.toString(),
+                                label = if (revokedCount > 0) "Recovered · View" else "Recovered",
+                                accent = if (revokedCount > 0) colors.accentTintContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                borderColor = if (revokedCount > 0) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                } else {
+                                    colors.hairlineBorder
+                                },
+                                onClick = if (revokedCount > 0) onOpenRevoked else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("insights_recovered_tile"),
+                            )
+                            InsightSpecTile(
+                                value = state.flaggedCount.toString(),
+                                label = if (state.flaggedCount > 0) "Flagged · View" else "Flagged",
+                                accent = if (state.flaggedCount > 0) colors.dangerContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                borderColor = if (state.flaggedCount > 0) colors.dangerBorder else colors.hairlineBorder,
+                                containerColor = if (state.flaggedCount > 0) colors.dangerSurface else colors.cardSurface,
+                                onClick = if (state.flaggedCount > 0) {
+                                    { onOpenFlagged(state.windowDays) }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("insights_flagged_tile")
+                                    .then(
+                                        if (state.flaggedCount > 0) {
+                                            Modifier.semantics {
+                                                contentDescription =
+                                                    "${state.flaggedCount} flagged alerts. Open in History."
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            )
+                        }
+                    }
+                }
+
+                item(key = "rhythmDial") {
+                    SectionCard(
+                        title = "24-hour rhythm",
+                        subtitle = "Hourly arrival density on a local watch dial",
+                    ) {
+                        RhythmDial(hourly = state.hourly)
                     }
                 }
 
@@ -286,10 +305,41 @@ fun AnalyticsScreen(
                                 "On-device classification across this window"
                             },
                         ) {
-                            SignalBreakdown(
+                            SignalNoiseRibbon(
                                 total = state.totalInWindow,
                                 counts = state.signalCounts,
                             )
+                        }
+                    }
+                }
+
+                if (state.daily.size > 1) {
+                    item(key = "daily") {
+                        SectionCard(
+                            title = "Daily cadence",
+                            subtitle = "Total captured per day, oldest first",
+                        ) {
+                            DailyBars(
+                                daily = state.daily,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(84.dp),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = state.daily.first().first,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = state.daily.last().first,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -310,7 +360,7 @@ fun AnalyticsScreen(
                             text = if (state.topApps.isEmpty()) {
                                 "No data in this window."
                             } else {
-                                "Top ${state.topApps.size} by notifications sent"
+                                "Top ${state.topApps.size} by share of alerts"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -327,41 +377,45 @@ fun AnalyticsScreen(
                         color = colors.cardSurface,
                         border = BorderStroke(1.dp, colors.hairlineBorder),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            AppIcon(
+                                packageName = app.packageName,
+                                label = app.appLabel,
+                                size = 36.dp,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                AppIcon(
-                                    packageName = app.packageName,
-                                    label = app.appLabel,
-                                    size = 34.dp,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Text(
                                         text = app.appLabel,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
                                     )
                                     Text(
-                                        text = "$sharePct% of notifications",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = "${app.count} · $sharePct%",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
                                     )
                                 }
-                                Text(
-                                    text = app.count.toString(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                                AccentProgressBar(progress = app.count.toFloat() / maxAppCount)
                             }
-                            AccentProgressBar(progress = app.count.toFloat() / maxAppCount)
                         }
                     }
                 }
@@ -373,12 +427,11 @@ fun AnalyticsScreen(
 @Composable
 private fun InsightsHeroCard(
     state: AnalyticsState,
+    paceLabel: String,
     peakHour: Int?,
     onShareRecap: () -> Unit,
 ) {
     val colors = LocalNoticifaiColors.current
-    val avgPerDay = state.totalInWindow.toFloat() / state.windowDays.coerceAtLeast(1)
-    val perDayLabel = if (avgPerDay < 1f) "<1/day" else "~${avgPerDay.roundToInt()}/day"
     val busiestApp = state.topApps.firstOrNull()
 
     Surface(
@@ -386,12 +439,12 @@ private fun InsightsHeroCard(
             .fillMaxWidth()
             .testTag("insights_hero_card"),
         shape = RoundedCornerShape(22.dp),
-        color = colors.accent,
-        contentColor = colors.onAccent,
+        color = colors.cardSurface,
+        border = BorderStroke(1.dp, colors.hairlineBorder),
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -399,46 +452,57 @@ private fun InsightsHeroCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "YOUR ${state.windowDays}-DAY RECAP",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                    color = colors.onAccent.copy(alpha = 0.82f),
+                    text = "${analyticsWindowLabel(state.windowDays).uppercase()} RECAP",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        letterSpacing = 1.1.sp,
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
                 )
-                Icon(
-                    imageVector = Icons.Filled.Shield,
-                    contentDescription = null,
-                    tint = colors.onAccent.copy(alpha = 0.88f),
-                    modifier = Modifier.size(18.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(colors.accentTintSurface)
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(9.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "${state.totalInWindow} notifications",
-                    style = MaterialTheme.typography.displaySmall,
+                    text = "${state.totalInWindow}",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontFeatureSettings = "tnum",
+                    ),
                     fontWeight = FontWeight.Bold,
-                    color = colors.onAccent,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 val summaryLine = buildString {
-                    append("${state.activeAppCount} active apps · $perDayLabel")
+                    append("${state.activeAppCount} active apps · $paceLabel")
                     if (busiestApp != null) append(" · Top: ${busiestApp.appLabel}")
                     if (peakHour != null) append(" · Peak %02d:00".format(peakHour))
                 }
                 Text(
                     text = summaryLine,
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.onAccent.copy(alpha = 0.88f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            Button(
+            OutlinedButton(
                 onClick = onShareRecap,
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.onAccent,
-                    contentColor = colors.accent,
-                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("share_recap_button"),
@@ -446,14 +510,16 @@ private fun InsightsHeroCard(
                 Icon(
                     imageVector = Icons.Filled.Share,
                     contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .padding(end = 8.dp)
                         .size(16.dp),
                 )
                 Text(
-                    text = "Share my recap",
+                    text = "Share recap",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
+                    color = colors.accentTintContent,
                 )
             }
         }
@@ -461,9 +527,9 @@ private fun InsightsHeroCard(
 }
 
 @Composable
-private fun InsightStatCard(
+private fun InsightSpecTile(
     value: String,
-    caption: String,
+    label: String,
     accent: Color,
     modifier: Modifier = Modifier,
     containerColor: Color = LocalNoticifaiColors.current.cardSurface,
@@ -471,28 +537,31 @@ private fun InsightStatCard(
     onClick: (() -> Unit)? = null,
 ) {
     val content: @Composable () -> Unit = {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 84.dp)
-                .padding(vertical = 14.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = caption,
-                style = MaterialTheme.typography.labelSmall,
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = MonoFontFamily,
+                    fontFeatureSettings = "tnum",
+                ),
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1,
             )
         }
     }
@@ -501,7 +570,7 @@ private fun InsightStatCard(
         Surface(
             onClick = onClick,
             modifier = modifier,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(14.dp),
             color = containerColor,
             border = BorderStroke(1.dp, borderColor),
             content = content,
@@ -509,7 +578,7 @@ private fun InsightStatCard(
     } else {
         Surface(
             modifier = modifier,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(14.dp),
             color = containerColor,
             border = BorderStroke(1.dp, borderColor),
             content = content,

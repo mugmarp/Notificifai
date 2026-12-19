@@ -181,6 +181,11 @@ fun SettingsCaptureScreen(
                     )
                 }
             }
+            Text(
+                text = "Tip: Add the \"Noticifai Capture\" tile to Quick Settings to pause or resume recording from your notification shade.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         SectionCard(

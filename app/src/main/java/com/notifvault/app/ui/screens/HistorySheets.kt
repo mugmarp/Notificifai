@@ -20,11 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,7 +36,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -42,6 +50,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.notifvault.app.ui.components.AppIcon
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private const val SHEET_DAY_MS = 24 * 60 * 60 * 1000L
 
@@ -224,9 +237,12 @@ internal fun DateFilterSheet(
     currentFrom: Long?,
     activeDateLabel: String?,
     onSelectSpan: (label: String?, spanMs: Long?) -> Unit,
+    onSelectRange: (label: String, from: Long, to: Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalNoticifaiColors.current
+    var showCalendar by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -292,6 +308,78 @@ internal fun DateFilterSheet(
                     }
                 }
             }
+
+            Surface(
+                onClick = { showCalendar = true },
+                shape = RoundedCornerShape(14.dp),
+                color = colors.cardSurfaceElevated,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .testTag("pick_specific_date_button"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CalendarMonth,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "Pick a specific date…",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.accentTintContent,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.accentTintContent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCalendar) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = System.currentTimeMillis(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showCalendar = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val utcMillis = datePickerState.selectedDateMillis
+                        if (utcMillis != null) {
+                            val localDate = Instant.ofEpochMilli(utcMillis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                            val zone = ZoneId.systemDefault()
+                            val start = localDate.atStartOfDay(zone).toInstant().toEpochMilli()
+                            val end = localDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
+                            val label = localDate.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))
+                            onSelectRange(label, start, end)
+                        }
+                        showCalendar = false
+                    },
+                    modifier = Modifier.testTag("date_picker_confirm_button"),
+                ) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCalendar = false }) { Text("Cancel") }
+            },
+        ) {
+            DatePicker(state = datePickerState)
         }
     }
 }
