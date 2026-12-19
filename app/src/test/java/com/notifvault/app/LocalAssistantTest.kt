@@ -63,7 +63,7 @@ class LocalAssistantTest {
             rec(2, appLabel = "Chat", sender = "Bob", body = "Still here", wasRevoked = false),
         )
         val answer = LocalAssistant.answer("Show deleted messages", records, now = now, zone = zone)
-        assertTrue(answer.headline.contains("1 removed message"))
+        assertTrue(answer.headline.contains("1 recovered alert"))
         assertEquals(listOf(1L), answer.matches.map { it.id })
         assertTrue(answer.suggestedFilter?.onlyRevoked == true)
     }
@@ -175,5 +175,74 @@ class LocalAssistantTest {
         assertEquals(todayStart, otp.from)
         assertEquals(now, otp.to)
         assertEquals(hidden, otp.excludedPackages)
+
+        val unreadOtp = LocalAssistant.preFilterFor("unread OTPs today", hidden, now = now, zone = zone)
+        assertTrue(unreadOtp.onlyUnread)
+        assertEquals(todayStart, unreadOtp.from)
+        assertEquals(now, unreadOtp.to)
+
+        val starredRevoked = LocalAssistant.preFilterFor("starred recovered last 90 days", hidden, now = now, zone = zone)
+        assertTrue(starredRevoked.onlyStarred)
+        assertTrue(starredRevoked.onlyRevoked)
+        assertEquals(now - 90L * dayMs, starredRevoked.from)
+        assertEquals(now, starredRevoked.to)
+
+        val allTime = LocalAssistant.preFilterFor("all time recovered", hidden, now = now, zone = zone)
+        assertTrue(allTime.onlyRevoked)
+        assertEquals(null, allTime.from)
+        assertEquals(null, allTime.to)
+    }
+
+    @Test
+    fun `combines overlapping intents cleanly`() {
+        val records = listOf(
+            rec(1, appLabel = "Bank", body = "Your OTP is 111222", isRead = false, postedAt = now - 10_000L),
+            rec(2, appLabel = "Bank", body = "Your OTP is 333444", isRead = true, postedAt = now - 5_000L),
+            rec(
+                3,
+                pkg = "com.sms",
+                sender = "+15550199",
+                title = "Account suspended",
+                body = "Verify within 24 hours at http://198.51.100.5/login",
+                starred = true,
+                postedAt = now - 20_000L,
+            ),
+            rec(
+                4,
+                pkg = "com.sms",
+                sender = "+15550188",
+                title = "Account suspended",
+                body = "Verify within 24 hours at http://198.51.100.9/login",
+                starred = false,
+                postedAt = now - 15_000L,
+            ),
+        )
+
+        val unreadOtp = LocalAssistant.answer("unread OTPs", records, now = now, zone = zone)
+        assertEquals(listOf("111222"), unreadOtp.otps.map { it.code })
+        assertTrue(unreadOtp.headline.contains("1 unread OTP code"))
+        assertTrue(unreadOtp.suggestedFilter?.onlyUnread == true)
+        assertEquals(com.notifvault.app.util.SignalKind.SECURITY, unreadOtp.suggestedFilter?.signalKind)
+
+        val starredFlagged = LocalAssistant.answer("starred flagged", records, now = now, zone = zone)
+        assertEquals(listOf(3L), starredFlagged.matches.map { it.id })
+        assertTrue(starredFlagged.suggestedFilter?.onlyStarred == true)
+        assertTrue(starredFlagged.suggestedFilter?.onlyFlagged == true)
+    }
+
+    @Test
+    fun `supports last 90 days and all time windows`() {
+        val dayMs = 24L * 60L * 60L * 1000L
+        val records = listOf(
+            rec(1, body = "Recent", wasRevoked = true, postedAt = now - 10L * dayMs),
+            rec(2, body = "Very old", wasRevoked = true, postedAt = now - 120L * dayMs),
+        )
+        val quarter = LocalAssistant.answer("recovered last 90 days", records, now = now, zone = zone)
+        assertEquals(listOf(1L), quarter.matches.map { it.id })
+        assertEquals("Last 90d", quarter.dateLabel)
+
+        val allTime = LocalAssistant.answer("recovered all time", records, now = now, zone = zone)
+        assertEquals(listOf(1L, 2L), allTime.matches.map { it.id })
+        assertEquals(null, allTime.dateLabel)
     }
 }

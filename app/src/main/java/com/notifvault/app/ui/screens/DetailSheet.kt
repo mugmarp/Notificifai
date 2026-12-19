@@ -486,7 +486,7 @@ private fun RevokedBanner(revokedAt: Long?) {
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Removed by app",
+                    text = "Recovered",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.accentTintContent,

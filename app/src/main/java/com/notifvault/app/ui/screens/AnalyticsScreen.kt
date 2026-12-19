@@ -84,11 +84,10 @@ private val WINDOW_OPTIONS = listOf(
 fun AnalyticsScreen(
     viewModel: VaultViewModel,
     onOpenFlagged: (windowDays: Int) -> Unit = {},
-    onOpenRevoked: () -> Unit = {},
+    onOpenRevoked: (windowDays: Int) -> Unit = {},
 ) {
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
-    val revokedCount by viewModel.revokedCount.collectAsStateWithLifecycle()
     val dbRevision by viewModel.dbRevision.collectAsStateWithLifecycle()
     val colors = LocalNoticifaiColors.current
     val context = LocalContext.current
@@ -244,15 +243,19 @@ fun AnalyticsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             InsightSpecTile(
-                                value = revokedCount.toString(),
-                                label = if (revokedCount > 0) "Recovered · View" else "Recovered",
-                                accent = if (revokedCount > 0) colors.accentTintContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                borderColor = if (revokedCount > 0) {
+                                value = state.revokedCount.toString(),
+                                label = if (state.revokedCount > 0) "Recovered · View" else "Recovered",
+                                accent = if (state.revokedCount > 0) colors.accentTintContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                borderColor = if (state.revokedCount > 0) {
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                                 } else {
                                     colors.hairlineBorder
                                 },
-                                onClick = if (revokedCount > 0) onOpenRevoked else null,
+                                onClick = if (state.revokedCount > 0) {
+                                    { onOpenRevoked(state.windowDays) }
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("insights_recovered_tile"),

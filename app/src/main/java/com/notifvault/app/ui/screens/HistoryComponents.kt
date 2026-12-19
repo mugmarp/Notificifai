@@ -284,17 +284,12 @@ internal fun NotificationRow(
         positionalThreshold = { it * 0.28f },
         confirmValueChange = { value ->
             when (value) {
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleStar()
-                    false
-                }
                 SwipeToDismissBoxValue.EndToStart -> {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onToggleRead()
                     false
                 }
-                SwipeToDismissBoxValue.Settled -> false
+                else -> false
             }
         },
     )
@@ -320,49 +315,25 @@ internal fun NotificationRow(
         ) {
             SwipeToDismissBox(
                 state = dismissState,
-                enableDismissFromStartToEnd = true,
+                enableDismissFromStartToEnd = false,
                 enableDismissFromEndToStart = true,
                 backgroundContent = {
-                    val direction = dismissState.dismissDirection
-                    val isStart = direction == SwipeToDismissBoxValue.StartToEnd
-                    val bgColor = when (direction) {
-                        SwipeToDismissBoxValue.StartToEnd -> colors.accentTintSurface
-                        SwipeToDismissBoxValue.EndToStart -> colors.cardSurfaceElevated
-                        SwipeToDismissBoxValue.Settled -> Color.Transparent
-                    }
+                    val isEnd = dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(bgColor)
+                            .background(if (isEnd) colors.cardSurfaceElevated else Color.Transparent)
                             .border(
-                                width = if (direction == SwipeToDismissBoxValue.Settled) 0.dp else 1.dp,
-                                color = if (isStart) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                                } else {
-                                    colors.hairlineBorder
-                                },
+                                width = if (isEnd) 1.dp else 0.dp,
+                                color = colors.hairlineBorder,
                                 shape = RoundedCornerShape(16.dp),
                             )
                             .padding(horizontal = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = if (isStart) Arrangement.Start else Arrangement.End,
+                        horizontalArrangement = Arrangement.End,
                     ) {
-                        if (direction == SwipeToDismissBoxValue.StartToEnd) {
-                            Icon(
-                                imageVector = if (record.starred) Icons.Filled.StarBorder else Icons.Filled.Star,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (record.starred) "Unstar" else "Star",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.accentTintContent,
-                            )
-                        } else if (direction == SwipeToDismissBoxValue.EndToStart) {
+                        if (isEnd) {
                             Text(
                                 text = if (record.isRead) "Unread" else "Mark read",
                                 style = MaterialTheme.typography.labelMedium,

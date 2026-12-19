@@ -35,9 +35,9 @@ object LocalAssistant {
 
     val suggestions: List<String> = listOf(
         "Latest OTPs",
-        "Deleted messages",
+        "Recovered alerts",
         "Flagged alerts",
-        "Unread today",
+        "Unread OTPs",
         "Loudest apps this week",
     )
 
@@ -59,6 +59,8 @@ object LocalAssistant {
     private val last24hRegex = Regex("""\b(?:last|past)\s+(?:24\s*h(?:ours?)?|day)\b""")
     private val lastWeekRegex = Regex("""\b(?:this\s+week|(?:last|past)\s+(?:7\s+days?|week))\b""")
     private val lastMonthRegex = Regex("""\b(?:this\s+month|(?:last|past)\s+(?:30\s+days?|month))\b""")
+    private val lastQuarterRegex = Regex("""\b(?:(?:last|past)\s+(?:90\s+days?|3\s+months?))\b""")
+    private val allTimeRegex = Regex("""\b(?:all\s+time|ever|any\s+time)\b""")
 
     private val stopWords = setOf(
         "a", "an", "and", "any", "are", "at", "be", "by", "did", "do", "does",
@@ -69,7 +71,7 @@ object LocalAssistant {
     )
 
     /**
-     * Builds a SQL-friendly pre-filter so Ask Noticifai only loads and decrypts
+     * Builds a SQL-friendly pre-filter so Quick Find only loads and decrypts
      * candidate rows matching the requested time window and boolean intent flags.
      */
     fun preFilterFor(
@@ -83,37 +85,14 @@ object LocalAssistant {
 
         val lower = raw.lowercase(Locale.getDefault())
         val (window, _) = parseTimeWindow(lower, now, zone)
-        return when {
-            revokedIntentRegex.containsMatchIn(lower) -> HistoryFilter(
-                from = window?.from,
-                to = window?.to,
-                excludedPackages = excludedPackages,
-                onlyRevoked = true,
-            )
-            otpIntentRegex.containsMatchIn(lower) || flaggedIntentRegex.containsMatchIn(lower) ->
-                HistoryFilter(
-                    from = window?.from,
-                    to = window?.to,
-                    excludedPackages = excludedPackages,
-                )
-            starredIntentRegex.containsMatchIn(lower) -> HistoryFilter(
-                from = window?.from,
-                to = window?.to,
-                excludedPackages = excludedPackages,
-                onlyStarred = true,
-            )
-            unreadIntentRegex.containsMatchIn(lower) -> HistoryFilter(
-                from = window?.from,
-                to = window?.to,
-                excludedPackages = excludedPackages,
-                onlyUnread = true,
-            )
-            else -> HistoryFilter(
-                from = window?.from,
-                to = window?.to,
-                excludedPackages = excludedPackages,
-            )
-        }
+        return HistoryFilter(
+            from = window?.from,
+            to = window?.to,
+            excludedPackages = excludedPackages,
+            onlyRevoked = revokedIntentRegex.containsMatchIn(lower),
+            onlyStarred = starredIntentRegex.containsMatchIn(lower),
+            onlyUnread = unreadIntentRegex.containsMatchIn(lower),
+        )
     }
 
     fun answer(
@@ -126,66 +105,62 @@ object LocalAssistant {
         val raw = query.trim()
         if (raw.isEmpty()) {
             return AssistantAnswer(
-                headline = "Ask anything about your vault",
-                detail = "Try searching for OTP codes, deleted messages, flagged alerts, or your loudest apps. Everything runs locally on your device.",
+                headline = "Filter or search your local vault",
+                detail = "Try combining terms like \"unread OTPs\", \"flagged today\", \"recovered\", or any sender keyword. Everything runs deterministically on-device.",
             )
         }
 
         val lower = raw.lowercase(Locale.getDefault())
         val (window, withoutWindow) = parseTimeWindow(lower, now, zone)
+
+        val wantRevoked = revokedIntentRegex.containsMatchIn(lower)
+        val wantStarred = starredIntentRegex.containsMatchIn(lower)
+        val wantUnread = unreadIntentRegex.containsMatchIn(lower)
+        val wantOtp = otpIntentRegex.containsMatchIn(lower)
+        val wantFlagged = flaggedIntentRegex.containsMatchIn(lower)
+        val wantPromo = promoIntentRegex.containsMatchIn(lower)
+
+        val qualifierLabels = buildList {
+            if (wantUnread) add("unread")
+            if (wantStarred) add("starred")
+            if (wantRevoked) add("recovered")
+        }
+        val qualifierPrefix = if (qualifierLabels.isNotEmpty()) {
+            qualifierLabels.joinToString(" ") + " "
+        } else {
+            ""
+        }
+
         val scoped = records
             .asSequence()
             .filter { rec -> window == null || (rec.postedAt in window.from..window.to) }
+            .filter { rec -> !wantRevoked || rec.wasRevoked }
+            .filter { rec -> !wantStarred || rec.starred }
+            .filter { rec -> !wantUnread || !rec.isRead }
             .sortedByDescending { it.postedAt }
             .toList()
 
         val suffix = window?.let { " (${it.label.lowercase(Locale.getDefault())})" }.orEmpty()
 
         return when {
-            revokedIntentRegex.containsMatchIn(lower) -> {
-                val hits = scoped.filter { it.wasRevoked }
-                if (hits.isEmpty()) {
-                    AssistantAnswer(
-                        headline = "No recovered messages$suffix",
-                        detail = "No notifications removed by an app or overwritten with a deletion notice were found in this range.",
-                        suggestedFilter = HistoryFilter(
-                            from = window?.from,
-                            to = window?.to,
-                            onlyRevoked = true,
-                        ),
-                        dateLabel = window?.label,
-                    )
-                } else {
-                    val count = hits.size
-                    val noun = if (count == 1) "message" else "messages"
-                    AssistantAnswer(
-                        headline = "$count removed $noun recovered$suffix",
-                        detail = "These notifications were kept locally before their app cleared or replaced them.",
-                        matches = hits.take(6),
-                        suggestedFilter = HistoryFilter(
-                            from = window?.from,
-                            to = window?.to,
-                            onlyRevoked = true,
-                        ),
-                        dateLabel = window?.label,
-                    )
-                }
-            }
-
-            otpIntentRegex.containsMatchIn(lower) -> {
+            wantOtp -> {
                 val matchesWithCode = scoped.mapNotNull { rec ->
                     val code = NotificationClassifier.extractOtp(rec) ?: return@mapNotNull null
                     rec to code
                 }
+                val suggested = HistoryFilter(
+                    from = window?.from,
+                    to = window?.to,
+                    signalKind = SignalKind.SECURITY,
+                    onlyRevoked = wantRevoked,
+                    onlyStarred = wantStarred,
+                    onlyUnread = wantUnread,
+                )
                 if (matchesWithCode.isEmpty()) {
                     AssistantAnswer(
-                        headline = "No OTP codes found$suffix",
+                        headline = "No ${qualifierPrefix}OTP codes found$suffix",
                         detail = "Verification codes captured while Noticifai is running will show up here for one-tap copy.",
-                        suggestedFilter = HistoryFilter(
-                            from = window?.from,
-                            to = window?.to,
-                            signalKind = SignalKind.SECURITY,
-                        ),
+                        suggestedFilter = suggested,
                         dateLabel = window?.label,
                     )
                 } else {
@@ -201,96 +176,52 @@ object LocalAssistant {
                         }
                     val noun = if (matchesWithCode.size == 1) "code" else "codes"
                     AssistantAnswer(
-                        headline = "${matchesWithCode.size} OTP $noun found$suffix",
+                        headline = "${matchesWithCode.size} ${qualifierPrefix}OTP $noun found$suffix",
                         detail = "Tap a code pill below to copy it instantly.",
                         otps = otps,
                         matches = matchesWithCode.map { it.first }.take(6),
-                        suggestedFilter = HistoryFilter(
-                            from = window?.from,
-                            to = window?.to,
-                            signalKind = SignalKind.SECURITY,
-                        ),
+                        suggestedFilter = suggested,
                         dateLabel = window?.label,
                     )
                 }
             }
 
-            flaggedIntentRegex.containsMatchIn(lower) -> {
+            wantFlagged -> {
                 val hits = scoped.filter {
                     NotificationClassifier.assessRisk(it, trustedSenders).isFlagged
                 }
+                val suggested = HistoryFilter(
+                    from = window?.from,
+                    to = window?.to,
+                    onlyFlagged = true,
+                    onlyRevoked = wantRevoked,
+                    onlyStarred = wantStarred,
+                    onlyUnread = wantUnread,
+                )
                 if (hits.isEmpty()) {
                     AssistantAnswer(
                         headline = "All clear$suffix",
-                        detail = "Scam Guard found no suspicious links or urgency lures in this range.",
-                        suggestedFilter = HistoryFilter(
-                            from = window?.from,
-                            to = window?.to,
-                            onlyFlagged = true,
-                        ),
+                        detail = "Scam Guard found no matching ${qualifierPrefix}suspicious alerts in this range.",
+                        suggestedFilter = suggested,
                         dateLabel = window?.label,
                     )
                 } else {
                     val noun = if (hits.size == 1) "alert" else "alerts"
                     AssistantAnswer(
-                        headline = "${hits.size} suspicious $noun flagged$suffix",
+                        headline = "${hits.size} ${qualifierPrefix}suspicious $noun flagged$suffix",
                         detail = "Check these locally before tapping any links. Trusted senders are excluded.",
                         matches = hits.take(6),
-                        suggestedFilter = HistoryFilter(
-                            from = window?.from,
-                            to = window?.to,
-                            onlyFlagged = true,
-                        ),
+                        suggestedFilter = suggested,
                         dateLabel = window?.label,
                     )
                 }
             }
 
-            starredIntentRegex.containsMatchIn(lower) -> {
-                val hits = scoped.filter { it.starred }
-                val noun = if (hits.size == 1) "notification" else "notifications"
-                AssistantAnswer(
-                    headline = "${hits.size} starred $noun$suffix",
-                    detail = if (hits.isEmpty()) {
-                        "Star important notifications to pin them here."
-                    } else {
-                        "Showing your most recent starred notifications."
-                    },
-                    matches = hits.take(6),
-                    suggestedFilter = HistoryFilter(
-                        from = window?.from,
-                        to = window?.to,
-                        onlyStarred = true,
-                    ),
-                    dateLabel = window?.label,
-                )
-            }
-
-            unreadIntentRegex.containsMatchIn(lower) -> {
-                val hits = scoped.filter { !it.isRead }
-                val noun = if (hits.size == 1) "notification" else "notifications"
-                AssistantAnswer(
-                    headline = "${hits.size} unread $noun$suffix",
-                    detail = if (hits.isEmpty()) {
-                        "You're all caught up for this range."
-                    } else {
-                        "Sorted from newest to oldest."
-                    },
-                    matches = hits.take(6),
-                    suggestedFilter = HistoryFilter(
-                        from = window?.from,
-                        to = window?.to,
-                        onlyUnread = true,
-                    ),
-                    dateLabel = window?.label,
-                )
-            }
-
-            promoIntentRegex.containsMatchIn(lower) -> {
+            wantPromo -> {
                 val hits = scoped.filter { NotificationClassifier.classify(it) == SignalKind.PROMO }
                 val noun = if (hits.size == 1) "promo" else "promos"
                 AssistantAnswer(
-                    headline = "${hits.size} $noun found$suffix",
+                    headline = "${hits.size} $qualifierPrefix$noun found$suffix",
                     detail = if (hits.isEmpty()) {
                         "No promotional alerts matched in this range."
                     } else {
@@ -301,6 +232,57 @@ object LocalAssistant {
                         from = window?.from,
                         to = window?.to,
                         signalKind = SignalKind.PROMO,
+                        onlyRevoked = wantRevoked,
+                        onlyStarred = wantStarred,
+                        onlyUnread = wantUnread,
+                    ),
+                    dateLabel = window?.label,
+                )
+            }
+
+            wantRevoked -> {
+                val suggested = HistoryFilter(
+                    from = window?.from,
+                    to = window?.to,
+                    onlyRevoked = true,
+                    onlyStarred = wantStarred,
+                    onlyUnread = wantUnread,
+                )
+                if (scoped.isEmpty()) {
+                    AssistantAnswer(
+                        headline = "No ${qualifierPrefix.trim()} alerts$suffix",
+                        detail = "No notifications removed or replaced by an app matched in this range.",
+                        suggestedFilter = suggested,
+                        dateLabel = window?.label,
+                    )
+                } else {
+                    val count = scoped.size
+                    val noun = if (count == 1) "alert" else "alerts"
+                    AssistantAnswer(
+                        headline = "$count $qualifierPrefix$noun$suffix",
+                        detail = "Kept locally after the app cleared or replaced them.",
+                        matches = scoped.take(6),
+                        suggestedFilter = suggested,
+                        dateLabel = window?.label,
+                    )
+                }
+            }
+
+            wantStarred || wantUnread -> {
+                val noun = if (scoped.size == 1) "notification" else "notifications"
+                AssistantAnswer(
+                    headline = "${scoped.size} $qualifierPrefix$noun$suffix",
+                    detail = if (scoped.isEmpty()) {
+                        "No matching notifications in this range."
+                    } else {
+                        "Sorted from newest to oldest."
+                    },
+                    matches = scoped.take(6),
+                    suggestedFilter = HistoryFilter(
+                        from = window?.from,
+                        to = window?.to,
+                        onlyStarred = wantStarred,
+                        onlyUnread = wantUnread,
                     ),
                     dateLabel = window?.label,
                 )
@@ -463,6 +445,10 @@ object LocalAssistant {
                 lastWeekRegex to TimeWindow("Last 7d", now - 7L * dayMs, now)
             lastMonthRegex.containsMatchIn(lower) ->
                 lastMonthRegex to TimeWindow("Last 30d", now - 30L * dayMs, now)
+            lastQuarterRegex.containsMatchIn(lower) ->
+                lastQuarterRegex to TimeWindow("Last 90d", now - 90L * dayMs, now)
+            allTimeRegex.containsMatchIn(lower) ->
+                return null to lower.replace(allTimeRegex, " ").trim()
             else -> null
         }
 

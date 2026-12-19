@@ -1,6 +1,8 @@
 package com.notifvault.app.ui
 
 import android.app.Application
+import android.content.ComponentName
+import android.service.quicksettings.TileService
 import androidx.biometric.BiometricManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +15,7 @@ import com.notifvault.app.data.SettingsStore
 import com.notifvault.app.data.TrackMode
 import com.notifvault.app.data.VaultDb
 import com.notifvault.app.service.CaptureBus
+import com.notifvault.app.service.CaptureTileService
 import com.notifvault.app.util.AssistantAnswer
 import com.notifvault.app.util.LocalAssistant
 import com.notifvault.app.util.NotificationClassifier
@@ -112,6 +115,12 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // A filter change invalidates every page already loaded.
             _filter.drop(1).collect { reloadFirstPage() }
+        }
+        viewModelScope.launch {
+            // Keep the in-app master switch and status pill synced when toggled from Quick Settings.
+            settings.masterEnabledFlow.drop(1).collect { enabled ->
+                _settingsState.update { it.copy(masterEnabled = enabled) }
+            }
         }
     }
 
@@ -299,6 +308,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 val appLabels = mutableMapOf<String, String>()
                 var quiet = 0
                 var flagged = 0
+                var revoked = 0
                 var earliestDate: java.time.LocalDate? = null
 
                 windowRecords.forEach { rec ->
@@ -306,6 +316,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     signalMap[kind] = (signalMap[kind] ?: 0) + 1
                     if (rec.duringQuietHours) quiet++
                     if (NotificationClassifier.assessRisk(rec, trusted).isFlagged) flagged++
+                    if (rec.wasRevoked) revoked++
 
                     val zoned = java.time.Instant.ofEpochMilli(rec.postedAt).atZone(zone)
                     hourly[zoned.hour]++
@@ -361,6 +372,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     signalCounts = signalMap,
                     quietCount = quiet,
                     flaggedCount = flagged,
+                    revokedCount = revoked,
                     busiestWeekday = busiestWeekday,
                     busiestWeekdayCount = topWeekday?.value ?: 0,
                 )
@@ -417,21 +429,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _filter.value = _filter.value.copy(onlyRevoked = value)
     }
 
-    fun showRevokedOnly() {
-        _activeDateLabel.value = null
-        _filter.value = HistoryFilter(
-            excludedPackages = settings.hiddenPackages,
-            trustedSenders = settings.trustedSenders,
-            onlyRevoked = true,
-        )
-        _filterJumpEvent.update { it + 1 }
-    }
-
-    fun showFlaggedOnly(windowDays: Int? = null) {
+    private fun filterBoundsForWindow(windowDays: Int?): Triple<Long?, Long?, String?> {
         val now = System.currentTimeMillis()
         val zone = java.time.ZoneId.systemDefault()
         val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val (from, to, label) = when (windowDays) {
+        return when (windowDays) {
             null, 0 -> Triple(null, null, null)
             1 -> Triple(today.atStartOfDay(zone).toInstant().toEpochMilli(), now, "Today")
             -1 -> {
@@ -444,6 +446,23 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             }
             else -> Triple(now - windowDays * 24L * 60L * 60L * 1000L, now, "Last ${windowDays}d")
         }
+    }
+
+    fun showRevokedOnly(windowDays: Int? = null) {
+        val (from, to, label) = filterBoundsForWindow(windowDays)
+        _activeDateLabel.value = label
+        _filter.value = HistoryFilter(
+            excludedPackages = settings.hiddenPackages,
+            trustedSenders = settings.trustedSenders,
+            from = from,
+            to = to,
+            onlyRevoked = true,
+        )
+        _filterJumpEvent.update { it + 1 }
+    }
+
+    fun showFlaggedOnly(windowDays: Int? = null) {
+        val (from, to, label) = filterBoundsForWindow(windowDays)
         _activeDateLabel.value = label
         _filter.value = HistoryFilter(
             excludedPackages = settings.hiddenPackages,
@@ -529,7 +548,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     // --------------------------------------------------------------- settings
 
-    fun setMasterEnabled(value: Boolean) = update { settings.masterEnabled = value }
+    fun setMasterEnabled(value: Boolean) {
+        update { settings.masterEnabled = value }
+        val app = getApplication<Application>()
+        runCatching {
+            TileService.requestListeningState(app, ComponentName(app, CaptureTileService::class.java))
+        }
+    }
 
     fun setRetentionDays(value: Int) = update { settings.retentionDays = value }
 
@@ -728,6 +753,7 @@ data class AnalyticsState(
     val signalCounts: Map<SignalKind, Int> = emptyMap(),
     val quietCount: Int = 0,
     val flaggedCount: Int = 0,
+    val revokedCount: Int = 0,
     val busiestWeekday: String? = null,
     val busiestWeekdayCount: Int = 0,
 ) {
@@ -745,6 +771,7 @@ data class AnalyticsState(
             signalCounts == other.signalCounts &&
             quietCount == other.quietCount &&
             flaggedCount == other.flaggedCount &&
+            revokedCount == other.revokedCount &&
             busiestWeekday == other.busiestWeekday &&
             busiestWeekdayCount == other.busiestWeekdayCount
     }
@@ -759,6 +786,7 @@ data class AnalyticsState(
         result = 31 * result + signalCounts.hashCode()
         result = 31 * result + quietCount
         result = 31 * result + flaggedCount
+        result = 31 * result + revokedCount
         result = 31 * result + (busiestWeekday?.hashCode() ?: 0)
         result = 31 * result + busiestWeekdayCount
         return result

@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -59,8 +59,8 @@ data class DockTabItem(
 
 /**
  * Noticifai's signature split floating navigation dock:
- * - Sculpted 22.dp hardware-bezel capsule holding the 4 core tabs with crisp 2.dp top indicator bars.
- * - Detached circular Ask orb placing the offline query engine one thumb-tap away on every tab.
+ * - Sculpted 22.dp hardware-bezel capsule holding the 4 core tabs with recessed top indicator bars.
+ * - Detached circular Quick Find orb placing local keyword & filter lookup one tap away on every tab.
  * - Vertical fade scrim underneath so scrolled entries dissolve gently behind the dock.
  */
 @Composable
@@ -127,15 +127,15 @@ fun SplitBezelDock(
                 shadowElevation = 10.dp,
                 modifier = Modifier
                     .size(62.dp)
-                    .semantics { contentDescription = "Ask Noticifai" }
+                    .semantics { contentDescription = "Quick Find" }
                     .testTag("ask_noticifai_button"),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
+                        imageVector = Icons.Filled.ManageSearch,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(26.dp),
                     )
                 }
             }
@@ -189,7 +189,7 @@ private fun DockTabButton(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 1.dp)
+                    .padding(top = 5.dp)
                     .width(indicatorWidth)
                     .height(2.5.dp)
                     .clip(CircleShape)

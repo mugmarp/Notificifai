@@ -2,6 +2,7 @@ package com.notifvault.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ fun SettingsAppearanceScreen(
 ) {
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val colors = LocalNoticifaiColors.current
+    val inDarkMode = isSystemInDarkTheme()
 
     SettingsSubscreenScaffold(
         title = "Appearance & About",
@@ -56,10 +58,10 @@ fun SettingsAppearanceScreen(
             )
             SettingRow(
                 title = "OLED pitch black",
-                subtitle = if (settings.useDynamicColor) {
-                    "Turn off dynamic colors to use true #000000 dark mode"
-                } else {
-                    "Pure black base for OLED screens"
+                subtitle = when {
+                    settings.useDynamicColor -> "Turn off dynamic colors to use true #000000 dark mode"
+                    !inDarkMode -> "Applies in dark mode · pure black base for OLED screens"
+                    else -> "Pure black base for OLED screens"
                 },
                 trailing = {
                     Switch(

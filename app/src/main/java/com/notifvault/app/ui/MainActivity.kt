@@ -26,10 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -119,7 +119,7 @@ class MainActivity : FragmentActivity() {
 private enum class Tab(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     History("history", "History", Icons.Filled.Notifications),
     Apps("apps", "Apps", Icons.Filled.Apps),
-    Insights("insights", "Insights", Icons.Outlined.Insights),
+    Insights("insights", "Insights", Icons.Filled.BarChart),
     Settings("settings", "Settings", Icons.Filled.Settings),
 }
 
@@ -318,7 +318,9 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                             runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
                                 .onFailure { context.startActivity(NotificationAccess.appSettingsIntent(context)) }
                         },
-                        modifier = Modifier.statusBarsPadding(),
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .padding(bottom = 4.dp),
                     )
                 }
 
@@ -351,8 +353,8 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                                 viewModel.showFlaggedOnly(windowDays)
                                 navigateToTab(Tab.History)
                             },
-                            onOpenRevoked = {
-                                viewModel.showRevokedOnly()
+                            onOpenRevoked = { windowDays ->
+                                viewModel.showRevokedOnly(windowDays)
                                 navigateToTab(Tab.History)
                             },
                         )

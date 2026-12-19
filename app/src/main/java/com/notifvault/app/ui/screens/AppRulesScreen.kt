@@ -100,11 +100,12 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
     val apps by viewModel.installedApps.collectAsStateWithLifecycle()
     val rules by viewModel.appRules.collectAsStateWithLifecycle()
     val appTotals by viewModel.appTotals.collectAsStateWithLifecycle()
+    val dbRevision by viewModel.dbRevision.collectAsStateWithLifecycle()
     val colors = LocalNoticifaiColors.current
     val dockPadding = LocalDockBottomPadding.current +
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(dbRevision) {
         viewModel.refreshApps()
     }
 

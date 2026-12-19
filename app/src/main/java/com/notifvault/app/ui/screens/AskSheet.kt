@@ -20,12 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -77,20 +76,20 @@ internal fun AskSheet(
     val scope = rememberCoroutineScope()
 
     var query by rememberSaveable { mutableStateOf("") }
-    var isThinking by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
     var answer by remember { mutableStateOf<AssistantAnswer?>(null) }
 
     fun submit(rawQuery: String) {
         val trimmed = rawQuery.trim()
         query = trimmed
         keyboard?.hide()
-        if (isThinking) return
-        isThinking = true
+        if (searching) return
+        searching = true
         scope.launch {
             try {
                 answer = onAsk(trimmed)
             } finally {
-                isThinking = false
+                searching = false
             }
         }
     }
@@ -126,10 +125,10 @@ internal fun AskSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
+                        imageVector = Icons.Filled.ManageSearch,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
                 Column(
@@ -137,18 +136,18 @@ internal fun AskSheet(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Ask Noticifai",
+                        text = "Quick Find",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Instant answers from your saved vault",
+                        text = "Local keyword & filter lookup",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Pill(
-                    text = "Offline",
+                    text = "Local",
                     container = colors.accentTintSurface,
                     content = colors.accentTintContent,
                     borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
@@ -163,7 +162,7 @@ internal fun AskSheet(
                 VaultSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "e.g. latest OTP, deleted messages…",
+                    placeholder = "e.g. unread OTPs, recovered…",
                     testTag = "ask_query_input",
                     onSearch = { submit(query) },
                     modifier = Modifier.weight(1f),
@@ -171,7 +170,7 @@ internal fun AskSheet(
                 Button(
                     onClick = { submit(query) },
                     shape = RoundedCornerShape(16.dp),
-                    enabled = !isThinking,
+                    enabled = !searching,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -180,7 +179,7 @@ internal fun AskSheet(
                         .heightIn(min = 50.dp)
                         .testTag("ask_submit_button"),
                 ) {
-                    Text("Ask", fontWeight = FontWeight.SemiBold)
+                    Text("Find", fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -211,34 +210,19 @@ internal fun AskSheet(
                 }
             }
 
-            if (isThinking) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            } else {
-                answer?.let { current ->
-                    AnswerCard(
-                        answer = current,
-                        onCopyOtp = { code ->
-                            copyToClipboard(context, "OTP", code, sensitive = true)
-                            Toast.makeText(context, "Copied $code", Toast.LENGTH_SHORT).show()
-                        },
-                        onOpenRecord = onOpenRecord,
-                        onShowInHistory = { filter, label ->
-                            onApplyFilter(filter, label)
-                            onDismiss()
-                        },
-                    )
-                }
+            answer?.let { current ->
+                AnswerCard(
+                    answer = current,
+                    onCopyOtp = { code ->
+                        copyToClipboard(context, "OTP", code, sensitive = true)
+                        Toast.makeText(context, "Copied $code", Toast.LENGTH_SHORT).show()
+                    },
+                    onOpenRecord = onOpenRecord,
+                    onShowInHistory = { filter, label ->
+                        onApplyFilter(filter, label)
+                        onDismiss()
+                    },
+                )
             }
 
             Surface(
@@ -260,7 +244,7 @@ internal fun AskSheet(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "On-device query engine. No cloud AI, no internet permission.",
+                        text = "Rule-based search on this device. No AI, no cloud, no internet permission.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -384,7 +368,7 @@ private fun AnswerCard(
                                         )
                                         if (rec.wasRevoked) {
                                             Pill(
-                                                text = "Removed",
+                                                text = "Recovered",
                                                 container = colors.accentTintSurface,
                                                 content = colors.accentTintContent,
                                             )

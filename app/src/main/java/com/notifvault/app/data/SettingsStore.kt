@@ -2,6 +2,9 @@ package com.notifvault.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * All user preferences, in one place.
@@ -25,12 +28,30 @@ class SettingsStore private constructor(context: Context) {
     @Volatile
     private var ignoreKeywordsLowerCache: List<String>? = null
 
+    private val _masterEnabledFlow = MutableStateFlow(prefs.getBoolean(KEY_MASTER, true))
+    /** Live stream of [masterEnabled] so in-app UI reacts to Quick Settings tile changes. */
+    val masterEnabledFlow: StateFlow<Boolean> = _masterEnabledFlow.asStateFlow()
+
+    // Held strongly as a field because SharedPreferences only keeps WeakReferences to listeners.
+    private val masterPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+        if (key == KEY_MASTER) {
+            _masterEnabledFlow.value = sp.getBoolean(KEY_MASTER, true)
+        }
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(masterPrefListener)
+    }
+
     // ---------------------------------------------------------------- capture
 
     /** Master switch. When false nothing is captured at all. */
     var masterEnabled: Boolean
         get() = prefs.getBoolean(KEY_MASTER, true)
-        set(value) = prefs.edit().putBoolean(KEY_MASTER, value).apply()
+        set(value) {
+            _masterEnabledFlow.value = value
+            prefs.edit().putBoolean(KEY_MASTER, value).apply()
+        }
 
     // ----------------------------------------------------------------- rules
 
