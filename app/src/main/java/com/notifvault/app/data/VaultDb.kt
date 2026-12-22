@@ -135,6 +135,7 @@ class VaultDb private constructor(
         val encSubText = crypto.encrypt(record.subText)
         val encSender = crypto.encrypt(record.sender)
         val encConversation = crypto.encrypt(record.conversationTitle)
+        val encNote = record.note?.trim()?.takeIf { it.isNotEmpty() }?.let { crypto.encrypt(it) }
 
         val db = writableDatabase
         db.beginTransaction()
@@ -248,8 +249,8 @@ class VaultDb private constructor(
                 values.put("starred", if (record.starred) 1 else 0)
                 values.put("was_revoked", if (record.wasRevoked) 1 else 0)
                 if (record.revokedAt != null) values.put("revoked_at", record.revokedAt)
-                if (!record.note.isNullOrBlank()) {
-                    values.put(COLUMN_NOTE, crypto.encrypt(record.note.trim()))
+                if (encNote != null) {
+                    values.put(COLUMN_NOTE, encNote)
                 }
                 db.insertOrThrow(TABLE, null, values)
             } else {
@@ -503,9 +504,40 @@ class VaultDb private constructor(
      * it removes the FTS content-sync triggers, which are the usual source of
      * subtle "search misses rows" bugs.
      */
+    private fun requiresDecryptFilter(filter: HistoryFilter): Boolean =
+        filter.text.trim().isNotEmpty() ||
+            filter.appQuery.trim().isNotEmpty() ||
+            filter.senderQuery.trim().isNotEmpty() ||
+            filter.signalKind != null ||
+            filter.onlyFlagged ||
+            filter.hasLink ||
+            filter.hasPhone ||
+            filter.hasEmail ||
+            filter.hasOtp
+
     private fun matchesContentFilter(record: NotificationRecord, filter: HistoryFilter): Boolean {
         val term = filter.text.trim()
-        if (term.isNotEmpty() && !record.searchableText().contains(term, ignoreCase = true)) {
+        if (term.isNotEmpty()) {
+            val hay = record.searchableText()
+            if (term.any(Char::isWhitespace)) {
+                val words = term.split(whitespaceRegex).filter { it.isNotBlank() }
+                if (!words.all { hay.contains(it, ignoreCase = true) }) return false
+            } else {
+                if (!hay.contains(term, ignoreCase = true)) return false
+            }
+        }
+        val appTerm = filter.appQuery.trim()
+        if (appTerm.isNotEmpty() &&
+            !record.appLabel.contains(appTerm, ignoreCase = true) &&
+            !record.packageName.contains(appTerm, ignoreCase = true)
+        ) {
+            return false
+        }
+        val senderTerm = filter.senderQuery.trim()
+        if (senderTerm.isNotEmpty() &&
+            !(record.sender?.contains(senderTerm, ignoreCase = true) == true ||
+                record.conversationTitle?.contains(senderTerm, ignoreCase = true) == true)
+        ) {
             return false
         }
         val targetKind = filter.signalKind
@@ -517,6 +549,15 @@ class VaultDb private constructor(
         ) {
             return false
         }
+        if (filter.hasOtp && NotificationClassifier.extractOtp(record) == null) {
+            return false
+        }
+        if (filter.hasLink || filter.hasPhone || filter.hasEmail) {
+            val entities = com.notifvault.app.util.EntityExtractor.extract(record)
+            if (filter.hasLink && entities.urls.isEmpty()) return false
+            if (filter.hasPhone && entities.phones.isEmpty()) return false
+            if (filter.hasEmail && entities.emails.isEmpty()) return false
+        }
         return true
     }
 
@@ -526,9 +567,7 @@ class VaultDb private constructor(
         offset: Int = 0,
     ): List<NotificationRecord> {
         val (where, whereArgs) = buildNonTextWhere(filter)
-        val needsDecryptFilter = filter.text.trim().isNotEmpty() ||
-            filter.signalKind != null ||
-            filter.onlyFlagged
+        val needsDecryptFilter = requiresDecryptFilter(filter)
 
         if (!needsDecryptFilter) {
             val sql = buildString {
@@ -576,9 +615,7 @@ class VaultDb private constructor(
         offset: Int = 0,
     ): Pair<List<NotificationRecord>, Int> {
         val (where, whereArgs) = buildNonTextWhere(filter)
-        val needsDecryptFilter = filter.text.trim().isNotEmpty() ||
-            filter.signalKind != null ||
-            filter.onlyFlagged
+        val needsDecryptFilter = requiresDecryptFilter(filter)
         if (!needsDecryptFilter) {
             return query(filter, limit, offset) to countMatching(filter)
         }
@@ -608,9 +645,7 @@ class VaultDb private constructor(
     /** How many rows a filter matches. Uses SQL COUNT when no text/signal search is active. */
     fun countMatching(filter: HistoryFilter): Int {
         val (where, args) = buildNonTextWhere(filter)
-        val needsDecryptFilter = filter.text.trim().isNotEmpty() ||
-            filter.signalKind != null ||
-            filter.onlyFlagged
+        val needsDecryptFilter = requiresDecryptFilter(filter)
         if (!needsDecryptFilter) {
             val sql = buildString {
                 append("SELECT COUNT(*) FROM $TABLE")
@@ -653,6 +688,8 @@ class VaultDb private constructor(
         if (filter.onlyStarred) where += "starred = 1"
         if (filter.hideQuietHours) where += "during_quiet = 0"
         if (filter.onlyRevoked) where += "was_revoked = 1"
+        if (filter.hasImage) where += "has_image = 1"
+        if (filter.hasNote) where += "note IS NOT NULL AND note != ''"
 
         return where to args
     }
@@ -785,9 +822,7 @@ class VaultDb private constructor(
      */
     fun forEachMatching(filter: HistoryFilter, onEach: (NotificationRecord) -> Unit) {
         val (where, args) = buildNonTextWhere(filter)
-        val needsDecryptFilter = filter.text.trim().isNotEmpty() ||
-            filter.signalKind != null ||
-            filter.onlyFlagged
+        val needsDecryptFilter = requiresDecryptFilter(filter)
         val sql = buildString {
             append("SELECT * FROM $TABLE")
             if (where.isNotEmpty()) append(" WHERE ").append(where.joinToString(" AND "))
@@ -884,6 +919,8 @@ class VaultDb private constructor(
             """^(?:[^:\n]{1,40}:\s*)?(?:this message was deleted|you deleted this message|message was deleted|message deleted|you unsent a message|unsent a message|this message was removed|message was removed)[.!…]*$""",
             RegexOption.IGNORE_CASE,
         )
+
+        private val whitespaceRegex = Regex("""\s+""")
 
         internal fun isDeletionPlaceholder(text: String): Boolean {
             val normalized = text.trim().replace(Regex("""^[\p{So}\p{Sk}\s]+"""), "")

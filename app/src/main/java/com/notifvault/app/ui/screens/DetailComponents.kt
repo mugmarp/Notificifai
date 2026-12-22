@@ -88,7 +88,6 @@ import com.notifvault.app.util.SignalKind
 internal fun EntityActionsCard(
     entities: ExtractedEntities,
     assessment: ScamAssessment,
-    onFindDomain: (String) -> Unit,
     onUrlClick: (String, Boolean) -> Unit,
     onPhoneClick: (String) -> Unit,
     onEmailClick: (String) -> Unit,
@@ -241,27 +240,6 @@ internal fun EntityActionsCard(
                     }
                 }
             }
-
-            if (entities.urls.size == 1 && !EntityExtractor.isUrlRisky(entities.urls.first(), assessment)) {
-                val domain = EntityExtractor.extractDomain(entities.urls.first())
-                if (domain.isNotBlank()) {
-                    TextButton(
-                        onClick = { onFindDomain(domain) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("entity_find_domain_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.FilterList,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(16.dp),
-                        )
-                        Text("Find alerts mentioning $domain")
-                    }
-                }
-            }
         }
     }
 }
@@ -309,12 +287,13 @@ private fun EntityPillChip(
 
 @Composable
 internal fun PrivateNoteCard(
+    recordId: Long,
     note: String?,
     onSaveNote: (String?) -> Unit,
 ) {
     val colors = LocalNoticifaiColors.current
-    var editing by remember(note) { mutableStateOf(false) }
-    var draft by remember(note, editing) { mutableStateOf(note.orEmpty()) }
+    var editing by remember(recordId, note) { mutableStateOf(false) }
+    var draft by remember(recordId, note, editing) { mutableStateOf(note.orEmpty()) }
     val hasNote = !note.isNullOrBlank()
 
     Surface(
@@ -737,6 +716,7 @@ private fun MetadataRow(label: String, value: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RiskyLinkDialog(
     url: String,
@@ -796,16 +776,21 @@ internal fun RiskyLinkDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedButton(
                         onClick = {
                             copyToClipboard(context, "Defanged link", defanged, sensitive = false)
                             Toast.makeText(context, "Copied defanged link", Toast.LENGTH_SHORT).show()
                         },
                         shape = CircleShape,
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("risky_link_copy_safe_button"),
                     ) {
-                        Text("Copy safe")
+                        Text("Copy safe", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = {
@@ -813,9 +798,11 @@ internal fun RiskyLinkDialog(
                             Toast.makeText(context, "Raw link copied", Toast.LENGTH_SHORT).show()
                         },
                         shape = CircleShape,
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("risky_link_copy_raw_button"),
                     ) {
-                        Text("Copy raw")
+                        Text("Copy raw", maxLines = 1)
                     }
                 }
             }
@@ -882,15 +869,16 @@ internal fun PhoneActionsDialog(
                         )
                     }
                 }
-                DialogActionRow(Icons.Filled.Call, "Open in dialer") {
+                val uriPhone = remember(phone) { EntityExtractor.sanitizePhoneForUri(phone) }
+                DialogActionRow(Icons.Filled.Call, "Open in dialer", "phone_dialog_dial") {
                     onDismiss()
-                    launchExternalIntent(context, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                    launchExternalIntent(context, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$uriPhone")))
                 }
-                DialogActionRow(Icons.AutoMirrored.Filled.Chat, "Send SMS") {
+                DialogActionRow(Icons.AutoMirrored.Filled.Chat, "Send SMS", "phone_dialog_sms") {
                     onDismiss()
-                    launchExternalIntent(context, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$phone")))
+                    launchExternalIntent(context, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$uriPhone")))
                 }
-                DialogActionRow(Icons.Filled.PersonAdd, "Save to contacts") {
+                DialogActionRow(Icons.Filled.PersonAdd, "Save to contacts", "phone_dialog_save") {
                     onDismiss()
                     val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
                         type = ContactsContract.RawContacts.CONTENT_TYPE
@@ -901,7 +889,7 @@ internal fun PhoneActionsDialog(
                     }
                     launchExternalIntent(context, intent)
                 }
-                DialogActionRow(Icons.Filled.ContentCopy, "Copy number") {
+                DialogActionRow(Icons.Filled.ContentCopy, "Copy number", "phone_dialog_copy") {
                     copyToClipboard(context, "Phone", phone, sensitive = isRisky)
                     Toast.makeText(context, "Number copied", Toast.LENGTH_SHORT).show()
                     onDismiss()
@@ -951,11 +939,11 @@ internal fun EmailActionsDialog(
                         )
                     }
                 }
-                DialogActionRow(Icons.Filled.Email, "Compose email") {
+                DialogActionRow(Icons.Filled.Email, "Compose email", "email_dialog_send") {
                     onDismiss()
                     launchExternalIntent(context, Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email")))
                 }
-                DialogActionRow(Icons.Filled.ContentCopy, "Copy email address") {
+                DialogActionRow(Icons.Filled.ContentCopy, "Copy email address", "email_dialog_copy") {
                     copyToClipboard(context, "Email", email, sensitive = isRisky)
                     Toast.makeText(context, "Email copied", Toast.LENGTH_SHORT).show()
                     onDismiss()
@@ -972,6 +960,7 @@ internal fun EmailActionsDialog(
 private fun DialogActionRow(
     icon: ImageVector,
     label: String,
+    testTag: String,
     onClick: () -> Unit,
 ) {
     val colors = LocalNoticifaiColors.current
@@ -982,7 +971,8 @@ private fun DialogActionRow(
         border = BorderStroke(1.dp, colors.hairlineBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp),
+            .heightIn(min = 48.dp)
+            .testTag(testTag),
     ) {
         Row(
             modifier = Modifier

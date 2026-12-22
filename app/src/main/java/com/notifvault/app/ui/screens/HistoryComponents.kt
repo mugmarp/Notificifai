@@ -27,12 +27,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.NightsStay
@@ -92,6 +94,8 @@ internal fun FilterChipRow(
     onToggleUnread: () -> Unit,
     onToggleStarred: () -> Unit,
     onToggleSecurity: () -> Unit,
+    onToggleFinance: () -> Unit,
+    onToggleDelivery: () -> Unit,
     onToggleMessages: () -> Unit,
     onTogglePromos: () -> Unit,
     onToggleFlagged: () -> Unit,
@@ -132,6 +136,24 @@ internal fun FilterChipRow(
                 icon = Icons.Filled.Lock,
                 onClick = onToggleSecurity,
                 testTag = "filter_otp",
+            )
+        }
+        item(key = "finance") {
+            HistoryPillChip(
+                selected = filter.signalKind == SignalKind.FINANCE,
+                label = "Finance",
+                icon = Icons.Filled.AccountBalance,
+                onClick = onToggleFinance,
+                testTag = "filter_finance",
+            )
+        }
+        item(key = "delivery") {
+            HistoryPillChip(
+                selected = filter.signalKind == SignalKind.DELIVERY,
+                label = "Orders",
+                icon = Icons.Filled.LocalShipping,
+                onClick = onToggleDelivery,
+                testTag = "filter_delivery",
             )
         }
         item(key = "flagged") {

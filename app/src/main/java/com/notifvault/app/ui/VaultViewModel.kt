@@ -543,6 +543,30 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _filterJumpEvent.update { it + 1 }
     }
 
+    /** Applies a parsed structured search patch while preserving user exclusions and safe list. */
+    fun updateSearchFilter(
+        next: HistoryFilter,
+        dateLabel: String? = _activeDateLabel.value,
+        hasDatePatch: Boolean = false,
+    ) {
+        if (hasDatePatch) {
+            _activeDateLabel.value = if (next.from == null) null else dateLabel
+        }
+        _filter.value = next.copy(
+            excludedPackages = settings.hiddenPackages,
+            trustedSenders = settings.trustedSenders,
+        )
+    }
+
+    /** Removes a single interactive search chip from the active HistoryFilter. */
+    fun removeSearchChip(chipId: String) {
+        val next = com.notifvault.app.util.SearchQueryParser.removeChip(_filter.value, chipId)
+        if (chipId == "date") {
+            _activeDateLabel.value = null
+        }
+        _filter.value = next
+    }
+
     suspend fun askOffline(query: String): AssistantAnswer = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (query.isBlank()) {

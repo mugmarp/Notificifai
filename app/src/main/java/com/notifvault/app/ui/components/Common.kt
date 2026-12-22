@@ -180,6 +180,7 @@ fun VaultSearchField(
     modifier: Modifier = Modifier,
     testTag: String = "search_input",
     onSearch: (() -> Unit)? = null,
+    onFocusChanged: ((Boolean) -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalNoticifaiColors.current
@@ -241,7 +242,10 @@ fun VaultSearchField(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag(testTag)
-                        .onFocusChanged { focused = it.isFocused },
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            onFocusChanged?.invoke(it.isFocused)
+                        },
                 )
             }
             if (value.isNotEmpty()) {

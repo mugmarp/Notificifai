@@ -70,6 +70,8 @@ data class NotificationRecord(
 /** Everything the History screen can narrow the list down by. */
 data class HistoryFilter(
     val text: String = "",
+    val appQuery: String = "",
+    val senderQuery: String = "",
     val packages: Set<String> = emptySet(),
     val excludedPackages: Set<String> = emptySet(),
     val from: Long? = null,
@@ -80,12 +82,19 @@ data class HistoryFilter(
     val signalKind: com.notifvault.app.util.SignalKind? = null,
     val onlyFlagged: Boolean = false,
     val onlyRevoked: Boolean = false,
+    val hasLink: Boolean = false,
+    val hasPhone: Boolean = false,
+    val hasEmail: Boolean = false,
+    val hasNote: Boolean = false,
+    val hasOtp: Boolean = false,
+    val hasImage: Boolean = false,
     val trustedSenders: Set<String> = emptySet(),
 ) {
     val isActive: Boolean
-        get() = text.isNotBlank() || packages.isNotEmpty() || from != null ||
-            to != null || onlyUnread || onlyStarred || hideQuietHours ||
-            signalKind != null || onlyFlagged || onlyRevoked
+        get() = text.isNotBlank() || appQuery.isNotBlank() || senderQuery.isNotBlank() ||
+            packages.isNotEmpty() || from != null || to != null || onlyUnread ||
+            onlyStarred || hideQuietHours || signalKind != null || onlyFlagged ||
+            onlyRevoked || hasLink || hasPhone || hasEmail || hasNote || hasOtp || hasImage
 }
 
 /** A row in the "which apps notify me the most" report. */

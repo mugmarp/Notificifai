@@ -392,4 +392,39 @@ class SettingsStoreAndVaultDbTest {
         db.sweep(retentionDays = 0, maxStored = 0, now = now + 6_000L)
         assertEquals(null, db.recordById(inserted.id)?.note)
     }
+
+    @Test
+    fun `vault db supports structured filters app, sender, entity presence, notes, and multi-word search`() {
+        val now = System.currentTimeMillis()
+        db.saveSync(
+            record(
+                key = "sf-1",
+                pkg = "com.whatsapp",
+                appLabel = "WhatsApp",
+                title = "Delivery",
+                body = "Parcel arriving today. Call +15551234567 or visit https://example.org/track",
+                sender = "Courier Bot",
+                postedAt = now,
+            ).copy(note = "Leave at gate"),
+        )
+        db.saveSync(
+            record(
+                key = "sf-2",
+                pkg = "com.gmail",
+                appLabel = "Gmail",
+                title = "Invoice",
+                body = "Email billing@acme.io for receipt #884",
+                sender = "Acme Billing",
+                postedAt = now - 1_000L,
+            ),
+        )
+
+        assertEquals(listOf("sf-1"), db.query(HistoryFilter(appQuery = "whatsapp")).map { it.key })
+        assertEquals(listOf("sf-2"), db.query(HistoryFilter(senderQuery = "acme")).map { it.key })
+        assertEquals(listOf("sf-1"), db.query(HistoryFilter(hasLink = true)).map { it.key })
+        assertEquals(listOf("sf-1"), db.query(HistoryFilter(hasPhone = true)).map { it.key })
+        assertEquals(listOf("sf-2"), db.query(HistoryFilter(hasEmail = true)).map { it.key })
+        assertEquals(listOf("sf-1"), db.query(HistoryFilter(hasNote = true)).map { it.key })
+        assertEquals(listOf("sf-1"), db.query(HistoryFilter(text = "parcel gate")).map { it.key })
+    }
 }

@@ -159,9 +159,8 @@ object EntityExtractor {
         }
     }
 
-    /** True when the alert as a whole is flagged OR this individual URL carries risk signals. */
-    fun isUrlRisky(rawUrl: String, assessment: ScamAssessment): Boolean {
-        if (assessment.isFlagged) return true
+    /** Returns deterministic risk reasons for a single URL (independent of sender trust). */
+    fun urlRiskReasons(rawUrl: String): List<String> {
         val lower = rawUrl.lowercase(Locale.ROOT)
         val authority = lower
             .removePrefix("https://")
@@ -170,14 +169,25 @@ object EntityExtractor {
             .substringBefore('?')
             .substringBefore('#')
         val host = authority.substringAfterLast('@').substringBefore(':')
-        return '@' in authority ||
-            ipHostRegex.matches(host) ||
-            shortenerHostRegex.matches(host) ||
-            "xn--" in host ||
-            riskyTldRegex.containsMatchIn(host) ||
-            spoofedBrandHostRegex.containsMatchIn(host) ||
-            lower.startsWith("http://")
+        return buildList {
+            if ('@' in authority) add("Deceptive link using '@' redirect")
+            val isIp = ipHostRegex.matches(host)
+            if (isIp) add("Link points to a raw IP address")
+            if (shortenerHostRegex.matches(host)) add("Contains a shortened URL ($host)")
+            if ("xn--" in host) add("Contains an obfuscated Punycode domain")
+            if (riskyTldRegex.containsMatchIn(host)) add("Unusual top-level domain ($host)")
+            if (spoofedBrandHostRegex.containsMatchIn(host)) add("Lookalike brand security domain ($host)")
+            if (lower.startsWith("http://") && !isIp) add("Uses an unencrypted http:// link")
+        }
     }
+
+    /** Strips display formatting so tel:/smsto: URIs work reliably across OEM dialers. */
+    fun sanitizePhoneForUri(phone: String): String =
+        phone.trim().filterIndexed { index, ch -> ch.isDigit() || (index == 0 && ch == '+') }
+
+    /** True when the alert as a whole is flagged OR this individual URL carries risk signals. */
+    fun isUrlRisky(rawUrl: String, assessment: ScamAssessment): Boolean =
+        assessment.isFlagged || urlRiskReasons(rawUrl).isNotEmpty()
 
     fun formatShareText(record: NotificationRecord, assessment: ScamAssessment): String = buildString {
         val header = record.sender ?: record.conversationTitle ?: record.appLabel

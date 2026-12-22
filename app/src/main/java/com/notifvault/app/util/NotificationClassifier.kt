@@ -6,6 +6,8 @@ import com.notifvault.app.data.NotificationRecord
 enum class SignalKind(val label: String) {
     SECURITY("Security / OTP"),
     MESSAGE("Messages"),
+    FINANCE("Finance & Banking"),
+    DELIVERY("Orders & Delivery"),
     PROMO("Promos & Noise"),
     GENERAL("General Alerts"),
 }
@@ -82,6 +84,70 @@ object NotificationClassifier {
         "authenticator",
     )
 
+    private val financeHints = listOf(
+        "credited",
+        "debited",
+        "bank alert",
+        "transaction",
+        "payment received",
+        "payment sent",
+        "payment successful",
+        "payment failed",
+        "payment due",
+        "transfer complete",
+        "wire transfer",
+        "sent you money",
+        "mobile money",
+        "mtn momo",
+        "airtel money",
+        "account balance",
+        "available balance",
+        "bank statement",
+        "invoice",
+        "receipt",
+        "card ending",
+        "withdrawal",
+        "deposit",
+        "refunded",
+        "refund issued",
+        "autopay",
+        "direct debit",
+        "upi",
+        "salary",
+        "charged to",
+    )
+
+    private val currencyAmountRegex = Regex(
+        """(?:[$€£₹¥]\s?\d+(?:[.,]\d{2})?|\b(?:usd|eur|gbp|inr|ugx|kes|ngn|zar|cad|aud)\s?\d[\d.,]*)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val deliveryHints = listOf(
+        "order confirmed",
+        "order placed",
+        "order shipped",
+        "order delivered",
+        "order #",
+        "has shipped",
+        "shipped today",
+        "out for delivery",
+        "arriving today",
+        "arriving tomorrow",
+        "estimated delivery",
+        "ready for pickup",
+        "picked up",
+        "in transit",
+        "dispatched",
+        "tracking number",
+        "track your package",
+        "track your order",
+        "your parcel",
+        "your package",
+        "courier",
+        "delivered to",
+        "driver is arriving",
+    )
+
     private val promoHints = listOf(
         "% off",
         "flash sale",
@@ -148,21 +214,36 @@ object NotificationClassifier {
 
     fun classify(record: NotificationRecord): SignalKind {
         val lower = "${record.title}\n${record.body}".lowercase()
+        // 1. Security / OTP always takes highest priority (including bank OTPs).
         if (extractOtp(record) != null || securityHints.any { it in lower }) {
             return SignalKind.SECURITY
         }
-        if (record.sender != null ||
-            record.conversationTitle != null ||
-            record.category == Notification.CATEGORY_MESSAGE ||
+        // 2. Direct personal/group chat threads stay in Messages even if money or orders come up.
+        val isChatThread = record.category == Notification.CATEGORY_MESSAGE ||
             record.category == Notification.CATEGORY_SOCIAL ||
-            record.category == Notification.CATEGORY_EMAIL
-        ) {
+            record.conversationTitle != null
+        if (isChatThread) {
             return SignalKind.MESSAGE
         }
-        if (record.category == Notification.CATEGORY_PROMO ||
-            record.category == Notification.CATEGORY_RECOMMENDATION ||
-            promoHints.any { it in lower }
+        // 3. Deterministic finance & banking detection (excluding promo deals).
+        val isPromoCategory = record.category == Notification.CATEGORY_PROMO ||
+            record.category == Notification.CATEGORY_RECOMMENDATION
+        val hasPromoHint = promoHints.any { it in lower }
+        if (!isPromoCategory && !hasPromoHint &&
+            (financeHints.any { it in lower } || currencyAmountRegex.containsMatchIn(lower))
         ) {
+            return SignalKind.FINANCE
+        }
+        // 4. Deterministic orders & delivery tracking detection.
+        if (!isPromoCategory && deliveryHints.any { it in lower }) {
+            return SignalKind.DELIVERY
+        }
+        // 5. Remaining sender-attributed alerts and non-transactional emails.
+        if (record.sender != null || record.category == Notification.CATEGORY_EMAIL) {
+            return SignalKind.MESSAGE
+        }
+        // 6. Promos & noise.
+        if (isPromoCategory || hasPromoHint) {
             return SignalKind.PROMO
         }
         return SignalKind.GENERAL

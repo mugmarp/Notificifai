@@ -318,14 +318,18 @@ internal fun SignalNoiseRibbon(
     val safeTotal = total.coerceAtLeast(1)
     val msgCount = counts[SignalKind.MESSAGE] ?: 0
     val secCount = counts[SignalKind.SECURITY] ?: 0
+    val finCount = counts[SignalKind.FINANCE] ?: 0
+    val delCount = counts[SignalKind.DELIVERY] ?: 0
     val genCount = counts[SignalKind.GENERAL] ?: 0
     val promoCount = counts[SignalKind.PROMO] ?: 0
-    val signalPct = (((msgCount + secCount).toFloat() / safeTotal) * 100f).roundToInt()
+    val signalPct = (((msgCount + secCount + finCount + delCount).toFloat() / safeTotal) * 100f).roundToInt()
 
     val segments = listOf(
         Triple(SignalKind.MESSAGE.label, msgCount, MaterialTheme.colorScheme.primary),
         Triple(SignalKind.SECURITY.label, secCount, MaterialTheme.colorScheme.tertiary),
-        Triple(SignalKind.GENERAL.label, genCount, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)),
+        Triple(SignalKind.FINANCE.label, finCount, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)),
+        Triple(SignalKind.DELIVERY.label, delCount, MaterialTheme.colorScheme.secondary),
+        Triple(SignalKind.GENERAL.label, genCount, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)),
         Triple(SignalKind.PROMO.label, promoCount, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
     )
 

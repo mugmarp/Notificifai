@@ -1,6 +1,11 @@
 package com.notifvault.app.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -82,6 +87,7 @@ import com.notifvault.app.ui.components.TimeFormat
 import com.notifvault.app.ui.components.VaultSearchField
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import com.notifvault.app.ui.theme.MonoFontFamily
+import com.notifvault.app.util.SearchQueryParser
 import com.notifvault.app.util.SignalKind
 import kotlinx.coroutines.delay
 
@@ -89,14 +95,18 @@ private enum class HistoryLens(val chipIndex: Int, val label: String) {
     ALL(0, "All"),
     MESSAGES(1, "Messages"),
     OTP(2, "OTP"),
-    FLAGGED(3, "Flagged"),
-    RECOVERED(4, "Recovered"),
-    PROMOS(5, "Promos"),
+    FINANCE(3, "Finance"),
+    ORDERS(4, "Orders"),
+    FLAGGED(5, "Flagged"),
+    RECOVERED(6, "Recovered"),
+    PROMOS(7, "Promos"),
 }
 
 private fun currentLensOf(filter: HistoryFilter): HistoryLens = when {
     filter.signalKind == SignalKind.MESSAGE -> HistoryLens.MESSAGES
     filter.signalKind == SignalKind.SECURITY -> HistoryLens.OTP
+    filter.signalKind == SignalKind.FINANCE -> HistoryLens.FINANCE
+    filter.signalKind == SignalKind.DELIVERY -> HistoryLens.ORDERS
     filter.onlyFlagged -> HistoryLens.FLAGGED
     filter.onlyRevoked -> HistoryLens.RECOVERED
     filter.signalKind == SignalKind.PROMO -> HistoryLens.PROMOS
@@ -145,6 +155,7 @@ fun HistoryScreen(
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     var searchText by rememberSaveable { mutableStateOf(filter.text) }
+    var searchFocused by remember { mutableStateOf(false) }
     var showAppFilter by remember { mutableStateOf(false) }
     var showDateFilter by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<NotificationRecord?>(null) }
@@ -155,12 +166,21 @@ fun HistoryScreen(
     val chipRowState = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
     val activeLens = currentLensOf(filter)
+    val activeChips = remember(filter, activeDateLabel) {
+        SearchQueryParser.activeChips(filter, activeDateLabel)
+    }
+    val tokenSuggestions = remember(searchText) {
+        SearchQueryParser.suggestionsFor(searchText)
+    }
+    val showSearchTools = searchFocused || searchText.isNotBlank() || activeChips.isNotEmpty() || filter.isActive
 
     fun applyLens(lens: HistoryLens) {
         when (lens) {
             HistoryLens.ALL -> viewModel.setPrimaryLens()
             HistoryLens.MESSAGES -> viewModel.setPrimaryLens(signalKind = SignalKind.MESSAGE)
             HistoryLens.OTP -> viewModel.setPrimaryLens(signalKind = SignalKind.SECURITY)
+            HistoryLens.FINANCE -> viewModel.setPrimaryLens(signalKind = SignalKind.FINANCE)
+            HistoryLens.ORDERS -> viewModel.setPrimaryLens(signalKind = SignalKind.DELIVERY)
             HistoryLens.FLAGGED -> viewModel.setPrimaryLens(onlyFlagged = true)
             HistoryLens.RECOVERED -> viewModel.setPrimaryLens(onlyRevoked = true)
             HistoryLens.PROMOS -> viewModel.setPrimaryLens(signalKind = SignalKind.PROMO)
@@ -176,25 +196,44 @@ fun HistoryScreen(
         }
     }
 
+    fun commitSearchInput(raw: String, onlyCompleted: Boolean) {
+        val parsed = SearchQueryParser.parse(
+            input = raw,
+            base = filter,
+            onlyCompleted = onlyCompleted,
+        )
+        if (parsed.recognizedCount > 0) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            searchText = parsed.remainingText
+            viewModel.updateSearchFilter(
+                next = parsed.filterPatch.copy(text = parsed.remainingText),
+                dateLabel = parsed.dateLabel,
+                hasDatePatch = parsed.hasDatePatch,
+            )
+        } else {
+            viewModel.setSearchText(raw)
+        }
+    }
+
     LaunchedEffect(activeLens) {
         chipRowState.animateScrollToItem(activeLens.chipIndex)
     }
 
     // Keep the text input in sync when filter.text is cleared externally.
     LaunchedEffect(filter.text) {
-        if (filter.text.isEmpty() && searchText.isNotEmpty()) {
+        if (filter.text.isEmpty() && searchText.isNotEmpty() && !searchText.contains(':')) {
             searchText = ""
         }
     }
 
-    // Debounce search text without re-firing unchanged queries on tab return.
+    // Debounce search text and materialize completed structured tokens into chips.
     LaunchedEffect(searchText) {
         if (searchText == filter.text) return@LaunchedEffect
         if (searchText.isEmpty()) {
             viewModel.setSearchText("")
         } else {
-            delay(200L)
-            viewModel.setSearchText(searchText)
+            delay(180L)
+            commitSearchInput(searchText, onlyCompleted = true)
         }
     }
 
@@ -356,10 +395,46 @@ fun HistoryScreen(
             VaultSearchField(
                 value = searchText,
                 onValueChange = { searchText = it },
-                placeholder = "Search notifications, senders, apps",
+                placeholder = "Search text or tokens (type:otp, has:link)",
                 testTag = "history_search_input",
+                onSearch = { commitSearchInput(searchText, onlyCompleted = false) },
+                onFocusChanged = { searchFocused = it },
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             )
+
+            AnimatedVisibility(
+                visible = searchFocused || searchText.isNotBlank(),
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                SearchTokenSuggestionStrip(
+                    suggestions = tokenSuggestions,
+                    onPick = { suggestion ->
+                        val lastWord = searchText.substringAfterLast(' ').lowercase()
+                        val shouldReplaceLast = lastWord.isNotEmpty() && (
+                            lastWord.contains(':') ||
+                                suggestion.token.lowercase().startsWith(lastWord)
+                            )
+                        val baseText = if (shouldReplaceLast) {
+                            if (searchText.contains(' ')) searchText.substringBeforeLast(' ') else ""
+                        } else {
+                            searchText.trimEnd()
+                        }
+                        if (suggestion.token.endsWith(":")) {
+                            searchText = listOf(baseText, suggestion.token)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" ")
+                        } else {
+                            commitSearchInput(
+                                listOf(baseText, suggestion.token)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" "),
+                                onlyCompleted = false,
+                            )
+                        }
+                    },
+                )
+            }
 
             FilterChipRow(
                 filter = filter,
@@ -372,6 +447,8 @@ fun HistoryScreen(
                 onToggleUnread = { viewModel.setOnlyUnread(!filter.onlyUnread) },
                 onToggleStarred = { viewModel.setOnlyStarred(!filter.onlyStarred) },
                 onToggleSecurity = { viewModel.toggleSignalFilter(SignalKind.SECURITY) },
+                onToggleFinance = { viewModel.toggleSignalFilter(SignalKind.FINANCE) },
+                onToggleDelivery = { viewModel.toggleSignalFilter(SignalKind.DELIVERY) },
                 onToggleMessages = { viewModel.toggleSignalFilter(SignalKind.MESSAGE) },
                 onTogglePromos = { viewModel.toggleSignalFilter(SignalKind.PROMO) },
                 onToggleFlagged = { viewModel.setOnlyFlagged(!filter.onlyFlagged) },
@@ -380,6 +457,36 @@ fun HistoryScreen(
                 onOpenApps = { showAppFilter = true },
                 onOpenDates = { showDateFilter = true },
             )
+
+            AnimatedVisibility(
+                visible = showSearchTools,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ActiveSearchChipRow(
+                        chips = activeChips,
+                        onRemove = { chipId -> viewModel.removeSearchChip(chipId) },
+                    )
+                    if (searchFocused || searchText.isNotBlank() || filter.from != null) {
+                        InlineDateScopeStrip(
+                            activeDateLabel = activeDateLabel,
+                            hasDateFilter = filter.from != null,
+                            onPickDate = { token ->
+                                val parsed = SearchQueryParser.parseDateToken(token) ?: return@InlineDateScopeStrip
+                                viewModel.setDateRange(parsed.first, parsed.second, parsed.third)
+                            },
+                        )
+                    }
+                    if (filter.isActive) {
+                        MatchingCaptionBar(
+                            caption = remember(filter, activeDateLabel, matchCount) {
+                                SearchQueryParser.matchingCaption(filter, activeDateLabel, matchCount)
+                            },
+                        )
+                    }
+                }
+            }
 
             when {
                 !accessGranted && visibleRecords.isEmpty() && !filter.isActive -> EmptyState(
@@ -390,7 +497,10 @@ fun HistoryScreen(
                 )
 
                 visibleRecords.isEmpty() -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         DailyPulseRibbon(
                             todayCount = todayCount,
                             totalStored = settings.totalStored,
@@ -403,14 +513,25 @@ fun HistoryScreen(
                         )
                         EmptyState(
                             icon = if (filter.isActive) Icons.Filled.Search else Icons.Filled.Inbox,
-                            title = if (filter.isActive) "No matches" else "Nothing captured yet",
+                            title = if (filter.isActive) "Nothing found" else "Nothing captured yet",
                             message = if (filter.isActive) {
-                                "Swipe the pulse strip or tap All to switch filters."
+                                "Try another keyword, broaden the date range, or clear your filters."
                             } else {
                                 "Every notification your phone receives will be saved here " +
                                     "and kept until you delete it."
                             },
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (filter.isActive) {
+                            EmptyFilterRecoveryActions(
+                                hasDateFilter = filter.from != null,
+                                onExpandAllTime = { viewModel.setDateRange(null, null, null) },
+                                onClearAll = {
+                                    searchText = ""
+                                    viewModel.clearFilter()
+                                },
+                            )
+                        }
                     }
                 }
 

@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -269,10 +268,6 @@ internal fun DetailSheet(
                 EntityActionsCard(
                     entities = entities,
                     assessment = scamAssessment,
-                    onFindDomain = { domain ->
-                        onDismiss()
-                        onFindSimilar(domain, emptySet(), null)
-                    },
                     onUrlClick = { rawUrl, isRisky ->
                         if (isRisky) {
                             pendingRiskyUrl = rawUrl
@@ -287,6 +282,7 @@ internal fun DetailSheet(
             }
 
             PrivateNoteCard(
+                recordId = record.id,
                 note = record.note,
                 onSaveNote = onSaveNote,
             )
@@ -446,9 +442,16 @@ internal fun DetailSheet(
     }
 
     pendingRiskyUrl?.let { rawUrl ->
+        val urlReasons = remember(rawUrl, scamAssessment) {
+            if (scamAssessment.isFlagged && scamAssessment.reasons.isNotEmpty()) {
+                scamAssessment.reasons
+            } else {
+                EntityExtractor.urlRiskReasons(rawUrl)
+            }
+        }
         RiskyLinkDialog(
             url = rawUrl,
-            reasons = scamAssessment.reasons,
+            reasons = urlReasons,
             onDismiss = { pendingRiskyUrl = null },
             onOpenAnyway = {
                 val normalized = EntityExtractor.normalizeUrlForIntent(rawUrl)

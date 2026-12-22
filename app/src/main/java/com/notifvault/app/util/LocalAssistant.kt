@@ -35,9 +35,10 @@ object LocalAssistant {
 
     val suggestions: List<String> = listOf(
         "Latest OTPs",
+        "Finance today",
+        "Orders this week",
         "Recovered alerts",
         "Flagged alerts",
-        "Unread OTPs",
         "Loudest apps this week",
     )
 
@@ -47,6 +48,8 @@ object LocalAssistant {
     private val otpIntentRegex = Regex("""\b(?:otps?|codes?|2fa|passcodes?|verification|verify|pin)\b""")
     private val revokedIntentRegex = Regex("""\b(?:deleted?|removed?|unsent|unsend|revoked?|recovered?)\b""")
     private val flaggedIntentRegex = Regex("""\b(?:scams?|phishing|suspicious|flagged|risky|fraud|spam\s+links?)\b""")
+    private val financeIntentRegex = Regex("""\b(?:finance|banking|banks?|payments?|transactions?|transfers?|receipts?|invoices?|balances?|money)\b""")
+    private val deliveryIntentRegex = Regex("""\b(?:orders?|deliver(?:y|ed)|shipped|shipping|parcels?|packages?|tracking|courier|shopping)\b""")
     private val starredIntentRegex = Regex("""\b(?:starred|saved|important|favourites?|favorites?)\b""")
     private val unreadIntentRegex = Regex("""\b(?:unread|missed|not\s+read|haven'?t\s+read)\b""")
     private val promoIntentRegex = Regex("""\b(?:promos?|promotions?|sales?|discounts?|deals?|offers?|coupons?)\b""")
@@ -118,6 +121,8 @@ object LocalAssistant {
         val wantUnread = unreadIntentRegex.containsMatchIn(lower)
         val wantOtp = otpIntentRegex.containsMatchIn(lower)
         val wantFlagged = flaggedIntentRegex.containsMatchIn(lower)
+        val wantFinance = financeIntentRegex.containsMatchIn(lower)
+        val wantDelivery = deliveryIntentRegex.containsMatchIn(lower)
         val wantPromo = promoIntentRegex.containsMatchIn(lower)
 
         val qualifierLabels = buildList {
@@ -215,6 +220,52 @@ object LocalAssistant {
                         dateLabel = window?.label,
                     )
                 }
+            }
+
+            wantFinance -> {
+                val hits = scoped.filter { NotificationClassifier.classify(it) == SignalKind.FINANCE }
+                val noun = if (hits.size == 1) "finance alert" else "finance alerts"
+                AssistantAnswer(
+                    headline = "${hits.size} $qualifierPrefix$noun found$suffix",
+                    detail = if (hits.isEmpty()) {
+                        "No banking, payment, or receipt alerts matched in this range."
+                    } else {
+                        "Detected locally from payment keywords and currency amounts."
+                    },
+                    matches = hits.take(6),
+                    suggestedFilter = HistoryFilter(
+                        from = window?.from,
+                        to = window?.to,
+                        signalKind = SignalKind.FINANCE,
+                        onlyRevoked = wantRevoked,
+                        onlyStarred = wantStarred,
+                        onlyUnread = wantUnread,
+                    ),
+                    dateLabel = window?.label,
+                )
+            }
+
+            wantDelivery -> {
+                val hits = scoped.filter { NotificationClassifier.classify(it) == SignalKind.DELIVERY }
+                val noun = if (hits.size == 1) "order alert" else "order alerts"
+                AssistantAnswer(
+                    headline = "${hits.size} $qualifierPrefix$noun found$suffix",
+                    detail = if (hits.isEmpty()) {
+                        "No order, shipping, or delivery alerts matched in this range."
+                    } else {
+                        "Detected locally from shipping and tracking keywords."
+                    },
+                    matches = hits.take(6),
+                    suggestedFilter = HistoryFilter(
+                        from = window?.from,
+                        to = window?.to,
+                        signalKind = SignalKind.DELIVERY,
+                        onlyRevoked = wantRevoked,
+                        onlyStarred = wantStarred,
+                        onlyUnread = wantUnread,
+                    ),
+                    dateLabel = window?.label,
+                )
             }
 
             wantPromo -> {
