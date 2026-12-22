@@ -30,6 +30,7 @@ class ExporterAndModelsTest {
         starred = true,
         wasRevoked = true,
         revokedAt = 1_700_000_050_000L,
+        note = "Call back Monday",
     )
 
     @Test
@@ -38,7 +39,8 @@ class ExporterAndModelsTest {
         val lines = csv.lines()
         assertTrue(lines.first().startsWith("timestamp,app,package,title,sender"))
         assertTrue(csv.contains("\"Hello \"\"world\"\"\nLine 2\\path\t!\""))
-        assertTrue(csv.contains("\"Alice\""))
+        assertTrue(lines.first().endsWith(",note"))
+        assertTrue(csv.contains("\"Call back Monday\""))
     }
 
     @Test
@@ -72,6 +74,7 @@ class ExporterAndModelsTest {
         assertTrue(json.contains("\"starred\": true"))
         assertTrue(json.contains("\"was_revoked\": true"))
         assertTrue(json.contains("\"revoked_at\":"))
+        assertTrue(json.contains("\"note\": \"Call back Monday\""))
         assertTrue(Exporter.fileName(Exporter.Format.CSV).startsWith("noticifai-"))
     }
 

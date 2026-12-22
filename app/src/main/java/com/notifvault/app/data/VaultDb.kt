@@ -76,7 +76,8 @@ class VaultDb private constructor(
                 is_read          INTEGER NOT NULL DEFAULT 0,
                 starred          INTEGER NOT NULL DEFAULT 0,
                 was_revoked      INTEGER NOT NULL DEFAULT 0,
-                revoked_at       INTEGER
+                revoked_at       INTEGER,
+                note             TEXT
             )
             """.trimIndent(),
         )
@@ -93,6 +94,9 @@ class VaultDb private constructor(
             db.execSQL("ALTER TABLE $TABLE ADD COLUMN was_revoked INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE $TABLE ADD COLUMN revoked_at INTEGER")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_revoked ON $TABLE (was_revoked, posted_at DESC)")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE $TABLE ADD COLUMN note TEXT")
         }
     }
 
@@ -244,6 +248,9 @@ class VaultDb private constructor(
                 values.put("starred", if (record.starred) 1 else 0)
                 values.put("was_revoked", if (record.wasRevoked) 1 else 0)
                 if (record.revokedAt != null) values.put("revoked_at", record.revokedAt)
+                if (!record.note.isNullOrBlank()) {
+                    values.put(COLUMN_NOTE, crypto.encrypt(record.note.trim()))
+                }
                 db.insertOrThrow(TABLE, null, values)
             } else {
                 val contentChanged = oldTitle != effectiveTitle ||
@@ -289,6 +296,23 @@ class VaultDb private constructor(
     fun setStarred(id: Long, value: Boolean) = setFlagAsync(id, COLUMN_STARRED, value)
 
     fun setRead(id: Long, value: Boolean) = setFlagAsync(id, COLUMN_READ, value)
+
+    /** Saves or clears a user-authored private note, encrypted at rest via AES-256-GCM. */
+    fun setNote(id: Long, note: String?) {
+        writeExecutor.execute {
+            try {
+                val cleaned = note?.trim().orEmpty()
+                val values = ContentValues().apply {
+                    if (cleaned.isEmpty()) putNull(COLUMN_NOTE)
+                    else put(COLUMN_NOTE, crypto.encrypt(cleaned))
+                }
+                val updated = writableDatabase.update(TABLE, values, "id = ?", arrayOf(id.toString()))
+                if (updated > 0) touch()
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "setNote failed", e)
+            }
+        }
+    }
 
     fun setReadForKey(sbnKey: String, read: Boolean) {
         writeExecutor.execute {
@@ -820,6 +844,7 @@ class VaultDb private constructor(
         val starred = c.getColumnIndexOrThrow("starred")
         val wasRevoked = c.getColumnIndexOrThrow("was_revoked")
         val revokedAt = c.getColumnIndexOrThrow("revoked_at")
+        val note = c.getColumnIndexOrThrow(COLUMN_NOTE)
     }
 
     private fun Cursor.toRecord(idx: RecordCursorIndices): NotificationRecord = NotificationRecord(
@@ -846,12 +871,13 @@ class VaultDb private constructor(
         starred = getInt(idx.starred) == 1,
         wasRevoked = getInt(idx.wasRevoked) == 1,
         revokedAt = if (isNull(idx.revokedAt)) null else getLong(idx.revokedAt),
+        note = crypto.decrypt(if (isNull(idx.note)) null else getString(idx.note)),
     )
 
     companion object {
         private const val TAG = "VaultDb"
         private const val DB_NAME = "notification_vault.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE = "notifications"
 
         private val deletionPlaceholderRegex = Regex(
@@ -871,6 +897,7 @@ class VaultDb private constructor(
 
         private const val COLUMN_STARRED = "starred"
         private const val COLUMN_READ = "is_read"
+        private const val COLUMN_NOTE = "note"
 
         @Volatile
         private var instance: VaultDb? = null

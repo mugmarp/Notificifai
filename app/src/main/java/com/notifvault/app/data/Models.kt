@@ -52,6 +52,8 @@ data class NotificationRecord(
     val starred: Boolean = false,
     val wasRevoked: Boolean = false,
     val revokedAt: Long? = null,
+    /** Optional user-authored private note, encrypted at rest in SQLite. */
+    val note: String? = null,
 ) {
     /** One-line summary used in the timeline and in exports. */
     fun searchableText(): String = buildString {
@@ -60,6 +62,7 @@ data class NotificationRecord(
         append(subText.orEmpty()).append(' ')
         append(sender.orEmpty()).append(' ')
         append(conversationTitle.orEmpty()).append(' ')
+        append(note.orEmpty()).append(' ')
         append(appLabel)
     }
 }

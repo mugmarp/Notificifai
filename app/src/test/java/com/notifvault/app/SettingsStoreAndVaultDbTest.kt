@@ -353,4 +353,43 @@ class SettingsStoreAndVaultDbTest {
         assertEquals("Reply", kept.actions)
         assertEquals(now - 30_000L, kept.postedAt)
     }
+
+    @Test
+    fun `vault db encrypts private notes, preserves them on repost, searches them, and clears them`() {
+        val now = System.currentTimeMillis()
+        db.saveSync(record(key = "note-1", title = "Order update", body = "Shipped", postedAt = now))
+        val inserted = db.query(HistoryFilter(text = "Shipped")).first()
+
+        db.setNote(inserted.id, "Invoice #7741 paid")
+        db.sweep(retentionDays = 0, maxStored = 0, now = now + 1_000L)
+
+        // Raw SQLite note column must be encrypted ciphertext, never plaintext
+        db.readableDatabase.rawQuery(
+            "SELECT note FROM notifications WHERE id = ?",
+            arrayOf(inserted.id.toString()),
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            val raw = c.getString(0)
+            assertTrue(raw.startsWith("enc:v1:"))
+            assertFalse(raw.contains("7741"))
+        }
+
+        // Private note must be searchable offline
+        val found = db.query(HistoryFilter(text = "7741"))
+        assertEquals(1, found.size)
+        assertEquals("Invoice #7741 paid", found.first().note)
+
+        // Re-posting the notification must preserve the user's private note
+        db.saveSync(
+            record(key = "note-1", title = "Order update", body = "Delivered", postedAt = now + 5_000L),
+        )
+        val afterUpdate = db.recordById(inserted.id)!!
+        assertEquals("Delivered", afterUpdate.body)
+        assertEquals("Invoice #7741 paid", afterUpdate.note)
+
+        // Clearing note stores NULL
+        db.setNote(inserted.id, "   ")
+        db.sweep(retentionDays = 0, maxStored = 0, now = now + 6_000L)
+        assertEquals(null, db.recordById(inserted.id)?.note)
+    }
 }

@@ -49,7 +49,7 @@ object Exporter {
     private fun writeCsv(records: List<NotificationRecord>, out: Appendable) {
         out.append(
             "timestamp,app,package,title,sender,conversation,body,actions," +
-                "channel,category,is_ongoing,is_read,starred,during_quiet_hours,was_revoked,revoked_at\n",
+                "channel,category,is_ongoing,is_read,starred,during_quiet_hours,was_revoked,revoked_at,note\n",
         )
         records.forEach { r ->
             val cells = listOf(
@@ -69,6 +69,7 @@ object Exporter {
                 r.duringQuietHours.toString(),
                 r.wasRevoked.toString(),
                 r.revokedAt?.let(::iso),
+                r.note,
             )
             out.append(cells.joinToString(",") { escapeCsv(it) })
             out.append('\n')
@@ -112,7 +113,8 @@ object Exporter {
             out.append("\"starred\": ${r.starred}, ")
             out.append("\"during_quiet_hours\": ${r.duringQuietHours}, ")
             out.append("\"was_revoked\": ${r.wasRevoked}, ")
-            out.append("\"revoked_at\": ${jsonString(r.revokedAt?.let(::iso))}")
+            out.append("\"revoked_at\": ${jsonString(r.revokedAt?.let(::iso))}, ")
+            out.append("\"note\": ${jsonString(r.note)}")
             out.append("}")
             if (index != records.lastIndex) out.append(',')
             out.append('\n')

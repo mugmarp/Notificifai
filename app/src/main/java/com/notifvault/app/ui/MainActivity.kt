@@ -470,6 +470,20 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                 viewModel.untrustSender(record)
                 Toast.makeText(context, "Removed from safe senders", Toast.LENGTH_SHORT).show()
             },
+            onSaveNote = { newNote ->
+                val cleaned = newNote?.trim()?.ifBlank { null }
+                viewModel.setNote(record, cleaned)
+                askDetail = record.copy(note = cleaned)
+                Toast.makeText(
+                    context,
+                    if (cleaned == null) "Note removed" else "Note saved encrypted",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onFindSimilar = { text, packages, kind ->
+                viewModel.applyQuickFilter(text = text, packages = packages, signalKind = kind)
+                navigateToTab(Tab.History)
+            },
         )
     }
 }

@@ -1,8 +1,11 @@
 package com.notifvault.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,14 +25,19 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,7 +49,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,6 +68,9 @@ import com.notifvault.app.ui.components.AppIcon
 import com.notifvault.app.ui.components.Pill
 import com.notifvault.app.ui.components.TimeFormat
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
+import com.notifvault.app.ui.theme.MonoFontFamily
+import com.notifvault.app.ui.theme.formatOtpSpaced
+import com.notifvault.app.util.EntityExtractor
 import com.notifvault.app.util.NotificationClassifier
 import com.notifvault.app.util.ScamAssessment
 import com.notifvault.app.util.ScamRisk
@@ -74,6 +88,8 @@ internal fun DetailSheet(
     onDelete: () -> Unit,
     onTrustSender: () -> Unit,
     onUntrustSender: () -> Unit,
+    onSaveNote: (String?) -> Unit = {},
+    onFindSimilar: (text: String, packages: Set<String>, signalKind: SignalKind?) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     val colors = LocalNoticifaiColors.current
@@ -95,6 +111,20 @@ internal fun DetailSheet(
     ) {
         NotificationClassifier.assessRisk(record, trustedSenders)
     }
+    val entities = remember(record.id, record.title, record.body, record.subText) {
+        EntityExtractor.extract(record)
+    }
+    val primaryDomain = remember(entities.urls) {
+        entities.urls.firstOrNull()?.let(EntityExtractor::extractDomain)?.takeIf { it.isNotBlank() }
+    }
+    val trustKey = remember(record.packageName, record.sender, record.conversationTitle) {
+        NotificationClassifier.trustKeyFor(record)
+    }
+
+    var pendingRiskyUrl by remember { mutableStateOf<String?>(null) }
+    var selectedPhone by remember { mutableStateOf<String?>(null) }
+    var selectedEmail by remember { mutableStateOf<String?>(null) }
+    var showOverflow by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -107,7 +137,7 @@ internal fun DetailSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -132,12 +162,33 @@ internal fun DetailSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-                Pill(
-                    text = signalKind.label,
-                    container = colors.accentTintSurface,
-                    content = colors.accentTintContent,
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Pill(
+                        text = signalKind.label,
+                        container = colors.accentTintSurface,
+                        content = colors.accentTintContent,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                    )
+                    if (!record.note.isNullOrBlank()) {
+                        Pill(
+                            text = "Note",
+                            container = colors.cardSurfaceElevated,
+                            content = colors.accentTintContent,
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        )
+                    }
+                    if (record.starred) {
+                        Pill(
+                            text = "Starred",
+                            container = colors.accentTintSurface,
+                            content = colors.accentTintContent,
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        )
+                    }
+                }
             }
 
             if (scamAssessment.isFlagged) {
@@ -205,8 +256,8 @@ internal fun DetailSheet(
                                     .size(16.dp),
                             )
                             Text(
-                                text = "Copy code ${com.notifvault.app.ui.theme.formatOtpSpaced(otp)}",
-                                fontFamily = com.notifvault.app.ui.theme.MonoFontFamily,
+                                text = "Copy code ${formatOtpSpaced(otp)}",
+                                fontFamily = MonoFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -214,10 +265,46 @@ internal fun DetailSheet(
                 }
             }
 
+            if (!entities.isEmpty) {
+                EntityActionsCard(
+                    entities = entities,
+                    assessment = scamAssessment,
+                    onFindDomain = { domain ->
+                        onDismiss()
+                        onFindSimilar(domain, emptySet(), null)
+                    },
+                    onUrlClick = { rawUrl, isRisky ->
+                        if (isRisky) {
+                            pendingRiskyUrl = rawUrl
+                        } else {
+                            val normalized = EntityExtractor.normalizeUrlForIntent(rawUrl)
+                            launchExternalIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                        }
+                    },
+                    onPhoneClick = { phone -> selectedPhone = phone },
+                    onEmailClick = { email -> selectedEmail = email },
+                )
+            }
+
+            PrivateNoteCard(
+                note = record.note,
+                onSaveNote = onSaveNote,
+            )
+
+            FindSimilarCard(
+                record = record,
+                signalKind = signalKind,
+                primaryDomain = primaryDomain,
+                onFindSimilar = { text, packages, kind ->
+                    onDismiss()
+                    onFindSimilar(text, packages, kind)
+                },
+            )
+
             if (record.actions.isNotBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Notification actions",
+                        text = "Original notification actions",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -239,16 +326,7 @@ internal fun DetailSheet(
                 }
             }
 
-            if (record.channelId != null || record.category != null) {
-                Text(
-                    text = listOfNotNull(
-                        record.channelId?.let { "Channel: $it" },
-                        record.category?.let { "Category: $it" },
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            TechnicalDetailsCard(record = record, trustKey = trustKey)
 
             HorizontalDivider(color = colors.hairlineBorder)
 
@@ -257,6 +335,12 @@ internal fun DetailSheet(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                DetailActionButton(
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    label = "Open",
+                    testTag = "detail_open_button",
+                    onClick = onOpenApp,
+                )
                 DetailActionButton(
                     icon = Icons.Filled.ContentCopy,
                     label = "Copy",
@@ -276,10 +360,13 @@ internal fun DetailSheet(
                     },
                 )
                 DetailActionButton(
-                    icon = Icons.AutoMirrored.Filled.OpenInNew,
-                    label = "Open",
-                    testTag = "detail_open_button",
-                    onClick = onOpenApp,
+                    icon = Icons.Filled.Share,
+                    label = "Share",
+                    testTag = "detail_share_button",
+                    onClick = {
+                        val payload = EntityExtractor.formatShareText(record, scamAssessment)
+                        shareNotificationText(context, payload)
+                    },
                 )
                 DetailActionButton(
                     icon = if (record.starred) Icons.Filled.Star else Icons.Filled.StarBorder,
@@ -288,19 +375,46 @@ internal fun DetailSheet(
                     testTag = "detail_star_button",
                     onClick = onToggleStar,
                 )
-                DetailActionButton(
-                    icon = if (record.isRead) Icons.Filled.MarkEmailUnread else Icons.Filled.DoneAll,
-                    label = if (record.isRead) "Unread" else "Read",
-                    testTag = "detail_read_button",
-                    onClick = onToggleRead,
-                )
-                DetailActionButton(
-                    icon = Icons.Filled.Delete,
-                    label = "Delete",
-                    tint = colors.dangerContent,
-                    testTag = "detail_delete_button",
-                    onClick = onDelete,
-                )
+                Box {
+                    DetailActionButton(
+                        icon = Icons.Filled.MoreHoriz,
+                        label = "More",
+                        testTag = "detail_more_button",
+                        onClick = { showOverflow = true },
+                    )
+                    DropdownMenu(
+                        expanded = showOverflow,
+                        onDismissRequest = { showOverflow = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (record.isRead) "Mark as unread" else "Mark as read") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (record.isRead) Icons.Filled.MarkEmailUnread else Icons.Filled.DoneAll,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                showOverflow = false
+                                onToggleRead()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = colors.dangerContent) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = null,
+                                    tint = colors.dangerContent,
+                                )
+                            },
+                            onClick = {
+                                showOverflow = false
+                                onDelete()
+                            },
+                        )
+                    }
+                }
             }
 
             Surface(
@@ -329,6 +443,35 @@ internal fun DetailSheet(
                 }
             }
         }
+    }
+
+    pendingRiskyUrl?.let { rawUrl ->
+        RiskyLinkDialog(
+            url = rawUrl,
+            reasons = scamAssessment.reasons,
+            onDismiss = { pendingRiskyUrl = null },
+            onOpenAnyway = {
+                val normalized = EntityExtractor.normalizeUrlForIntent(rawUrl)
+                launchExternalIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+            },
+        )
+    }
+
+    selectedPhone?.let { phone ->
+        PhoneActionsDialog(
+            phone = phone,
+            isRisky = scamAssessment.isFlagged,
+            suggestedName = record.sender ?: record.conversationTitle,
+            onDismiss = { selectedPhone = null },
+        )
+    }
+
+    selectedEmail?.let { email ->
+        EmailActionsDialog(
+            email = email,
+            isRisky = scamAssessment.isFlagged,
+            onDismiss = { selectedEmail = null },
+        )
     }
 }
 
@@ -380,9 +523,12 @@ private fun ScamWarningCard(
                 )
             }
             if (assessment.detectedUrls.isNotEmpty()) {
+                val defanged = remember(assessment.detectedUrls) {
+                    assessment.detectedUrls.joinToString(", ", transform = EntityExtractor::defangUrl)
+                }
                 Text(
-                    text = "Link: ${assessment.detectedUrls.joinToString(", ")}",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Defanged link: $defanged",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                     color = colors.dangerContent,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

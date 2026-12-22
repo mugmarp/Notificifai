@@ -54,11 +54,12 @@ class AppLaunchSmokeTest {
             packageName = "com.example.chat",
             appLabel = "Chat",
             title = "Hello $id",
-            body = "Your verification code is 482910. Urgent https://bit.ly/abc",
+            body = "Your verification code is 482910. Urgent https://bit.ly/abc Call +256756714988 or test@example.org",
             sender = sender,
             postedAt = System.currentTimeMillis() - id * 60_000L,
             wasRevoked = revoked,
             revokedAt = if (revoked) System.currentTimeMillis() else null,
+            note = if (revoked) "Saved private note" else null,
         )
 
     private fun checkScreen(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {

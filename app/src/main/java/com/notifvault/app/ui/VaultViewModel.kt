@@ -526,6 +526,23 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _filterJumpEvent.update { it + 1 }
     }
 
+    /** Applies a one-tap "Find similar" filter from DetailSheet and scrolls History to the top. */
+    fun applyQuickFilter(
+        text: String = "",
+        packages: Set<String> = emptySet(),
+        signalKind: SignalKind? = null,
+    ) {
+        _activeDateLabel.value = null
+        _filter.value = HistoryFilter(
+            text = text,
+            packages = packages,
+            signalKind = signalKind,
+            excludedPackages = settings.hiddenPackages,
+            trustedSenders = settings.trustedSenders,
+        )
+        _filterJumpEvent.update { it + 1 }
+    }
+
     suspend fun askOffline(query: String): AssistantAnswer = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (query.isBlank()) {
@@ -566,6 +583,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleRead(record: NotificationRecord) {
         db.setRead(record.id, !record.isRead)
+    }
+
+    fun setNote(record: NotificationRecord, note: String?) {
+        db.setNote(record.id, note)
     }
 
     fun markAllRead() {

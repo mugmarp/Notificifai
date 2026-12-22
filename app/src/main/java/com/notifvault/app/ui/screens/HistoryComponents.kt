@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -559,6 +560,14 @@ internal fun NotificationRow(
                                             contentDescription = "Arrived during quiet hours",
                                             modifier = Modifier.size(13.dp),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (!record.note.isNullOrBlank()) {
+                                        Icon(
+                                            imageVector = Icons.Filled.StickyNote2,
+                                            contentDescription = "Has private note",
+                                            modifier = Modifier.size(13.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
                                         )
                                     }
                                 }
