@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -299,27 +300,29 @@ fun HistoryScreen(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.cardSurfaceElevated, RoundedCornerShape(10.dp))
-                                .border(1.dp, colors.hairlineBorder, RoundedCornerShape(10.dp)),
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(colors.cardSurfaceElevated, RoundedCornerShape(9.dp))
+                                .border(1.dp, colors.hairlineBorder, RoundedCornerShape(9.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Notifications,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                         Text(
                             text = "Noticifai",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
@@ -327,7 +330,7 @@ fun HistoryScreen(
                     val statusText = when {
                         !accessGranted -> "Off"
                         !settings.masterEnabled -> "Paused"
-                        else -> "• Saving"
+                        else -> "Live"
                     }
                     val statusActive = accessGranted && settings.masterEnabled
                     Pill(

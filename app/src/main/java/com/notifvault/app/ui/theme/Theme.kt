@@ -90,6 +90,15 @@ fun formatOtpSpaced(code: String): String = when {
     else -> code
 }
 
+/** Deterministic muted palette for sender initial badges. */
+val NoticifaiAvatarPalette = listOf(
+    Color(0xFF1A4E5F),
+    Color(0xFF2B4162),
+    Color(0xFF3E456B),
+    Color(0xFF5A3D5C),
+    Color(0xFF1E4E68),
+)
+
 val LocalNoticifaiColors = staticCompositionLocalOf { DarkExtendedColors }
 
 private val NoticifaiLight = lightColorScheme(

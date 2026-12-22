@@ -369,7 +369,7 @@ class VaultDb private constructor(
         writeExecutor.execute {
             try {
                 val stmt = writableDatabase.compileStatement(
-                    "UPDATE $TABLE SET is_read = 1, was_revoked = 1, " +
+                    "UPDATE $TABLE SET was_revoked = 1, " +
                         "revoked_at = COALESCE(revoked_at, ?) WHERE sbn_key = ?",
                 )
                 stmt.use {
@@ -409,6 +409,19 @@ class VaultDb private constructor(
                 touch()
             } catch (e: Exception) { /* ignore */ }
         }
+    }
+
+    /** Atomically captures active reminder IDs and clears the table on the writer thread. */
+    fun deleteAllAndRemovedReminderIds(): List<Long> = try {
+        runWriteSync {
+            val ids = allReminderIds()
+            writableDatabase.delete(TABLE, null, null)
+            touch()
+            ids
+        }
+    } catch (e: Exception) {
+        android.util.Log.w(TAG, "deleteAllAndRemovedReminderIds failed: ${e.javaClass.simpleName}")
+        emptyList()
     }
 
     /** Encrypts any legacy plaintext rows created before AES-GCM storage was enabled. */

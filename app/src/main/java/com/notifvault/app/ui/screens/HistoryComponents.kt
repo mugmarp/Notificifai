@@ -707,14 +707,6 @@ private fun TimelineSpineCell(
     }
 }
 
-private val senderAvatarTints = listOf(
-    Color(0xFF1A4E5F),
-    Color(0xFF2B4162),
-    Color(0xFF3E456B),
-    Color(0xFF5A3D5C),
-    Color(0xFF1E4E68),
-)
-
 @Composable
 private fun SenderBadgeAvatar(
     sender: String,
@@ -723,8 +715,9 @@ private fun SenderBadgeAvatar(
     ringColor: Color,
 ) {
     val colors = LocalNoticifaiColors.current
+    val palette = com.notifvault.app.ui.theme.NoticifaiAvatarPalette
     val tint = remember(sender) {
-        senderAvatarTints[(sender.hashCode() and Int.MAX_VALUE) % senderAvatarTints.size]
+        palette[(sender.hashCode() and Int.MAX_VALUE) % palette.size]
     }
     Box(
         modifier = Modifier

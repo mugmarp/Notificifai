@@ -364,7 +364,10 @@ internal fun DetailSheet(
                             context = context,
                             label = record.appLabel,
                             text = copyText,
-                            sensitive = otp != null || signalKind == SignalKind.SECURITY,
+                            sensitive = otp != null ||
+                                signalKind == SignalKind.SECURITY ||
+                                signalKind == SignalKind.FINANCE ||
+                                scamAssessment.isFlagged,
                         )
                         Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                     },

@@ -43,6 +43,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,7 +105,16 @@ internal fun RemindMeCard(
         }
     }
 
-    val isOverdue = remindAt != null && remindAt < System.currentTimeMillis()
+    var nowMillis by remember(remindAt) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(remindAt) {
+        val target = remindAt ?: return@LaunchedEffect
+        while (nowMillis <= target) {
+            val remaining = (target - System.currentTimeMillis()).coerceAtLeast(1_000L)
+            kotlinx.coroutines.delay(remaining.coerceAtMost(30_000L))
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+    val isOverdue = remindAt != null && remindAt < nowMillis
     val borderColor = when {
         isOverdue -> colors.dangerBorder
         remindAt != null -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)

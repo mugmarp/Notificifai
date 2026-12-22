@@ -40,7 +40,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -81,7 +83,18 @@ fun RemindersScreen(
         viewModel.refreshReminders()
     }
 
-    val now = remember(reminders, uiRevision) { System.currentTimeMillis() }
+    var now by remember(reminders, uiRevision) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(reminders, uiRevision) {
+        while (true) {
+            val nextUpcoming = reminders
+                .mapNotNull { it.remindAt }
+                .filter { it >= now }
+                .minOrNull() ?: break
+            val waitMs = (nextUpcoming - System.currentTimeMillis() + 250L).coerceIn(1_000L, 30_000L)
+            kotlinx.coroutines.delay(waitMs)
+            now = System.currentTimeMillis()
+        }
+    }
     val (overdue, upcoming) = remember(reminders, now) {
         reminders.partition { (it.remindAt ?: Long.MAX_VALUE) < now }
     }

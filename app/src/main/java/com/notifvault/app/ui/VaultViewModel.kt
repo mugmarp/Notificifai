@@ -691,9 +691,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteAll() {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            val ids = withContext(Dispatchers.IO) { db.allReminderIds() }
-            ReminderScheduler.cancelAll(app, ids)
-            db.deleteAll()
+            val ids = withContext(Dispatchers.IO) { db.deleteAllAndRemovedReminderIds() }
+            if (ids.isNotEmpty()) {
+                ReminderScheduler.cancelAll(app, ids)
+            }
         }
     }
 

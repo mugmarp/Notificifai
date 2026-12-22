@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -20,7 +19,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -251,26 +249,13 @@ fun SettingsStorageScreen(
     }
 
     if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            shape = RoundedCornerShape(28.dp),
-            title = { Text("Delete everything?") },
-            text = {
-                Text("All ${settings.totalStored} stored notifications will be permanently removed.")
+        ConfirmClearAllSheet(
+            totalStored = settings.totalStored,
+            onConfirm = {
+                viewModel.deleteAll()
+                showClearDialog = false
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteAll()
-                        showClearDialog = false
-                    },
-                ) {
-                    Text("Delete", color = colors.dangerContent)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) { Text("Cancel") }
-            },
+            onDismiss = { showClearDialog = false },
         )
     }
 }

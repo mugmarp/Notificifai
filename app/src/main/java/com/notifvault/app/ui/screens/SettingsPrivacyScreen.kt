@@ -303,7 +303,7 @@ fun SettingsPrivacyScreen(
                             }
                             IconButton(
                                 onClick = { viewModel.removeTrustedKey(key) },
-                                modifier = Modifier.testTag("remove_trusted_${pkg}"),
+                                modifier = Modifier.testTag("remove_trusted_${pkg}_${key.hashCode()}"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
@@ -397,6 +397,7 @@ private fun PinDialog(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.testTag("pin_dialog_input"),
                 )
                 val mismatch = stage == 1 && first.isNotEmpty() && first != second
                 if (mismatch) {
@@ -418,17 +419,21 @@ private fun PinDialog(
                     }
                 },
                 enabled = if (stage == 0) first.length >= 4 else first == second,
+                modifier = Modifier.testTag("pin_dialog_confirm"),
             ) { Text(if (stage == 0) "Next" else "Save") }
         },
         dismissButton = {
-            TextButton(onClick = {
-                if (stage == 1) {
-                    stage = 0
-                    second = ""
-                } else {
-                    onDismiss()
-                }
-            }) { Text(if (stage == 0) "Cancel" else "Back") }
+            TextButton(
+                onClick = {
+                    if (stage == 1) {
+                        stage = 0
+                        second = ""
+                    } else {
+                        onDismiss()
+                    }
+                },
+                modifier = Modifier.testTag("pin_dialog_cancel"),
+            ) { Text(if (stage == 0) "Cancel" else "Back") }
         },
     )
 }
