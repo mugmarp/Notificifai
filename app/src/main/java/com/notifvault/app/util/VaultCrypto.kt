@@ -84,6 +84,8 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
             String(c.doFinal(encrypted), Charsets.UTF_8)
         } catch (e: GeneralSecurityException) {
             ""
+        } catch (e: java.security.ProviderException) {
+            ""
         } catch (e: IllegalArgumentException) {
             ""
         }

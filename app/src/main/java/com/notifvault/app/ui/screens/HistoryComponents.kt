@@ -81,7 +81,6 @@ import com.notifvault.app.ui.theme.MonoFontFamily
 import com.notifvault.app.ui.theme.formatOtpSpaced
 import com.notifvault.app.util.NotificationClassifier
 import com.notifvault.app.util.SignalKind
-import kotlin.math.abs
 
 @Composable
 internal fun FilterChipRow(
@@ -682,7 +681,7 @@ private fun SenderBadgeAvatar(
 ) {
     val colors = LocalNoticifaiColors.current
     val tint = remember(sender) {
-        senderAvatarTints[abs(sender.hashCode()) % senderAvatarTints.size]
+        senderAvatarTints[(sender.hashCode() and Int.MAX_VALUE) % senderAvatarTints.size]
     }
     Box(
         modifier = Modifier

@@ -76,7 +76,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     // Material3 no longer bundles the icon set for you, so add it explicitly.
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.compose.material3:material3")
+    // Aligned to 1.3.1 to match the runtime version pulled by ui-tooling (avoids M3 1.2/1.3 ABI crashes).
+    implementation("androidx.compose.material3:material3:1.3.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

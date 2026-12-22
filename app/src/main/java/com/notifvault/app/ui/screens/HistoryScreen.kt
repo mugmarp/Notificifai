@@ -106,8 +106,8 @@ private fun currentLensOf(filter: HistoryFilter): HistoryLens = when {
 private sealed interface HistoryListEntry {
     val key: Any
 
-    data class Header(val title: String, val isFirst: Boolean) : HistoryListEntry {
-        override val key: String = "hdr_$title"
+    data class Header(val title: String, val index: Int, val isFirst: Boolean) : HistoryListEntry {
+        override val key: String = "hdr_${index}_$title"
     }
 
     data class Row(
@@ -225,7 +225,7 @@ fun HistoryScreen(
                 val isFirst = index == 0 || header != headers[index - 1]
                 val isLast = index == visibleRecords.lastIndex || header != headers[index + 1]
                 if (isFirst) {
-                    add(HistoryListEntry.Header(header, isFirst = index == 0))
+                    add(HistoryListEntry.Header(header, index = index, isFirst = index == 0))
                 }
                 add(HistoryListEntry.Row(record, isFirstInGroup = isFirst, isLastInGroup = isLast))
             }
