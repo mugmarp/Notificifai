@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -149,6 +150,7 @@ fun HistoryScreen(
     val todayHourly by viewModel.todayHourly.collectAsStateWithLifecycle()
     val revokedCount by viewModel.revokedCount.collectAsStateWithLifecycle()
     val reminderCount by viewModel.reminderCount.collectAsStateWithLifecycle()
+    val decryptFailureCount by viewModel.decryptFailureCount.collectAsStateWithLifecycle()
     val hasMore by viewModel.hasMore.collectAsStateWithLifecycle()
     val paging by viewModel.paging.collectAsStateWithLifecycle()
     val activeDateLabel by viewModel.activeDateLabel.collectAsStateWithLifecycle()
@@ -427,6 +429,38 @@ fun HistoryScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            if (decryptFailureCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.dangerSurface,
+                    border = BorderStroke(1.dp, colors.dangerBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .testTag("decrypt_warning_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = null,
+                            tint = colors.dangerContent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Some saved fields could not be decrypted ($decryptFailureCount). Your device keystore may have reset.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.dangerContent,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
             VaultSearchField(
                 value = searchText,
                 onValueChange = { searchText = it },

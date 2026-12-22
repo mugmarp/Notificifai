@@ -33,6 +33,17 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
     // during bulk decrypted scans and exports.
     private val cipherCache = ThreadLocal<Cipher>()
 
+    private val decryptFailureCounter = java.util.concurrent.atomic.AtomicInteger(0)
+
+    fun decryptFailureCount(): Int = decryptFailureCounter.get()
+
+    private fun recordDecryptFailure(reason: String) {
+        val count = decryptFailureCounter.incrementAndGet()
+        if (count == 1 || count % 50 == 0) {
+            runCatching { android.util.Log.w(TAG, "Decryption failure ($reason, count=$count)") }
+        }
+    }
+
     private fun cipher(): Cipher =
         cipherCache.get() ?: Cipher.getInstance(TRANSFORMATION).also { cipherCache.set(it) }
 
@@ -76,17 +87,23 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
         if (!stored.startsWith(PREFIX)) return stored
         return try {
             val payload = Base64.getDecoder().decode(stored.removePrefix(PREFIX))
-            if (payload.size <= GCM_IV_BYTES) return ""
+            if (payload.size <= GCM_IV_BYTES) {
+                recordDecryptFailure("truncated")
+                return ""
+            }
             val iv = payload.copyOfRange(0, GCM_IV_BYTES)
             val encrypted = payload.copyOfRange(GCM_IV_BYTES, payload.size)
             val c = cipher()
             c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(c.doFinal(encrypted), Charsets.UTF_8)
         } catch (e: GeneralSecurityException) {
+            recordDecryptFailure(e.javaClass.simpleName)
             ""
         } catch (e: java.security.ProviderException) {
+            recordDecryptFailure(e.javaClass.simpleName)
             ""
         } catch (e: IllegalArgumentException) {
+            recordDecryptFailure(e.javaClass.simpleName)
             ""
         }
     }

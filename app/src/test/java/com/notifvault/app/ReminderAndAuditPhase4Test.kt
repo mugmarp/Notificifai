@@ -147,4 +147,53 @@ class ReminderAndAuditPhase4Test {
         assertTrue(caption.contains("Has reminder"))
         assertTrue("has:reminder" in SearchQueryParser.allSuggestions.map { it.token })
     }
+
+    @Test
+    fun auditRegressionFixesWork() {
+        // 1. Atomic sweep returns removed reminder IDs + recordExists + batched label query
+        val now = 1_000_000_000L
+        db.saveSync(sample("old", postedAt = now - 40L * 24 * 60 * 60 * 1000L, remindAt = now + 10_000L))
+        db.saveSync(sample("keep", postedAt = now - 1_000L, remindAt = now + 20_000L))
+        val oldId = db.query(HistoryFilter()).first { it.key == "old" }.id
+        val keepId = db.query(HistoryFilter()).first { it.key == "keep" }.id
+
+        assertTrue(db.recordExists(oldId))
+        val batched = db.futureReminderSchedulesWithLabel(now)
+        assertEquals(2, batched.size)
+        assertTrue(batched.all { it.second == "Chat" })
+
+        val removedIds = db.sweepAndRemovedReminderIds(retentionDays = 30, maxStored = 0, now = now)
+        assertEquals(listOf(oldId), removedIds)
+        assertFalse(db.recordExists(oldId))
+        assertTrue(db.recordExists(keepId))
+
+        // 2. Decrypt failures increment counter cleanly
+        val beforeFailures = crypto.decryptFailureCount()
+        assertEquals("", crypto.decrypt("enc:v1:not-valid-base64!!!"))
+        assertEquals(beforeFailures + 1, crypto.decryptFailureCount())
+
+        // 3. Homoglyph heuristic ignores technical units but catches mixed-script spoofing
+        val techAlert = sample("tech").copy(title = "Build latency", body = "Median 10μs, resistance 50Ω, delta Δt")
+        assertFalse(com.notifvault.app.util.NotificationClassifier.assessRisk(techAlert).isFlagged)
+        val spoofAlert = sample("spoof").copy(title = "pаypal alert", body = "Check your account")
+        assertTrue(com.notifvault.app.util.NotificationClassifier.assessRisk(spoofAlert).isFlagged)
+
+        // 4. Exporter includes sub_text and remind_at in CSV & JSON
+        val exportRecord = sample("exp", remindAt = now + 60_000L).copy(subText = "Inbox")
+        val csv = com.notifvault.app.util.Exporter.render(listOf(exportRecord), com.notifvault.app.util.Exporter.Format.CSV)
+        assertTrue(csv.contains("sub_text") && csv.contains("remind_at") && csv.contains("Inbox"))
+        val json = com.notifvault.app.util.Exporter.render(listOf(exportRecord), com.notifvault.app.util.Exporter.Format.JSON)
+        assertTrue(json.contains("\"sub_text\": \"Inbox\"") && json.contains("\"remind_at\": \""))
+
+        // 5. LocalAssistant understands reminder queries
+        val pre = com.notifvault.app.util.LocalAssistant.preFilterFor("my reminders")
+        assertTrue(pre.hasReminder)
+        val answer = com.notifvault.app.util.LocalAssistant.answer(
+            "my reminders",
+            listOf(sample("plain"), exportRecord),
+        )
+        assertEquals(1, answer.matches.size)
+        assertEquals("exp", answer.matches.first().key)
+        assertEquals(true, answer.suggestedFilter?.hasReminder)
+    }
 }

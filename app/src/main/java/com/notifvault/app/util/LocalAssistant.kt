@@ -53,6 +53,7 @@ object LocalAssistant {
     private val starredIntentRegex = Regex("""\b(?:starred|saved|important|favourites?|favorites?)\b""")
     private val unreadIntentRegex = Regex("""\b(?:unread|missed|not\s+read|haven'?t\s+read)\b""")
     private val promoIntentRegex = Regex("""\b(?:promos?|promotions?|sales?|discounts?|deals?|offers?|coupons?)\b""")
+    private val reminderIntentRegex = Regex("""\b(?:reminders?|reminded|follow[- ]?ups?|due\s+alerts?)\b""")
     private val whoIntentRegex = Regex("""\b(?:who\s+(?:texted|messaged|pinged|sent))\b""")
     private val statsIntentRegex = Regex("""\b(?:most|loudest|noisiest|top\s+apps?|busiest|how\s+many|summary|recap|stats?)\b""")
 
@@ -95,6 +96,7 @@ object LocalAssistant {
             onlyRevoked = revokedIntentRegex.containsMatchIn(lower),
             onlyStarred = starredIntentRegex.containsMatchIn(lower),
             onlyUnread = unreadIntentRegex.containsMatchIn(lower),
+            hasReminder = reminderIntentRegex.containsMatchIn(lower),
         )
     }
 
@@ -124,11 +126,13 @@ object LocalAssistant {
         val wantFinance = financeIntentRegex.containsMatchIn(lower)
         val wantDelivery = deliveryIntentRegex.containsMatchIn(lower)
         val wantPromo = promoIntentRegex.containsMatchIn(lower)
+        val wantReminder = reminderIntentRegex.containsMatchIn(lower)
 
         val qualifierLabels = buildList {
             if (wantUnread) add("unread")
             if (wantStarred) add("starred")
             if (wantRevoked) add("recovered")
+            if (wantReminder) add("reminded")
         }
         val qualifierPrefix = if (qualifierLabels.isNotEmpty()) {
             qualifierLabels.joinToString(" ") + " "
@@ -142,6 +146,7 @@ object LocalAssistant {
             .filter { rec -> !wantRevoked || rec.wasRevoked }
             .filter { rec -> !wantStarred || rec.starred }
             .filter { rec -> !wantUnread || !rec.isRead }
+            .filter { rec -> !wantReminder || rec.remindAt != null }
             .sortedByDescending { it.postedAt }
             .toList()
 
@@ -313,6 +318,35 @@ object LocalAssistant {
                         headline = "$count $qualifierPrefix$noun$suffix",
                         detail = "Kept locally after the app cleared or replaced them.",
                         matches = scoped.take(6),
+                        suggestedFilter = suggested,
+                        dateLabel = window?.label,
+                    )
+                }
+            }
+
+            wantReminder -> {
+                val sorted = scoped.sortedBy { it.remindAt ?: Long.MAX_VALUE }
+                val suggested = HistoryFilter(
+                    from = window?.from,
+                    to = window?.to,
+                    hasReminder = true,
+                    onlyRevoked = wantRevoked,
+                    onlyStarred = wantStarred,
+                    onlyUnread = wantUnread,
+                )
+                if (sorted.isEmpty()) {
+                    AssistantAnswer(
+                        headline = "No reminders found$suffix",
+                        detail = "Set a local follow-up reminder from any notification's detail sheet.",
+                        suggestedFilter = suggested,
+                        dateLabel = window?.label,
+                    )
+                } else {
+                    val noun = if (sorted.size == 1) "reminder" else "reminders"
+                    AssistantAnswer(
+                        headline = "${sorted.size} $noun scheduled$suffix",
+                        detail = "Sorted soonest / overdue first.",
+                        matches = sorted.take(6),
                         suggestedFilter = suggested,
                         dateLabel = window?.label,
                     )

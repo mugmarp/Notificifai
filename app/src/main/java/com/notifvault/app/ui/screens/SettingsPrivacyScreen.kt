@@ -357,7 +357,7 @@ fun SettingsPrivacyScreen(
             onDismiss = { showPinDialog = false },
             onConfirm = { pin ->
                 showPinDialog = false
-                scope.launch { viewModel.saveNewPin(pin) }
+                viewModel.saveNewPinInBackground(pin)
             },
         )
     }

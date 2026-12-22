@@ -48,8 +48,8 @@ object Exporter {
 
     private fun writeCsv(records: List<NotificationRecord>, out: Appendable) {
         out.append(
-            "timestamp,app,package,title,sender,conversation,body,actions," +
-                "channel,category,is_ongoing,is_read,starred,during_quiet_hours,was_revoked,revoked_at,note\n",
+            "timestamp,app,package,title,sender,conversation,body,sub_text,actions," +
+                "channel,category,is_ongoing,is_read,starred,during_quiet_hours,was_revoked,revoked_at,remind_at,note\n",
         )
         records.forEach { r ->
             val cells = listOf(
@@ -60,6 +60,7 @@ object Exporter {
                 r.sender,
                 r.conversationTitle,
                 r.body,
+                r.subText,
                 r.actions,
                 r.channelId,
                 r.category,
@@ -69,6 +70,7 @@ object Exporter {
                 r.duringQuietHours.toString(),
                 r.wasRevoked.toString(),
                 r.revokedAt?.let(::iso),
+                r.remindAt?.let(::iso),
                 r.note,
             )
             out.append(cells.joinToString(",") { escapeCsv(it) })
@@ -105,6 +107,7 @@ object Exporter {
             out.append("\"sender\": ${jsonString(r.sender)}, ")
             out.append("\"conversation\": ${jsonString(r.conversationTitle)}, ")
             out.append("\"body\": ${jsonString(r.body)}, ")
+            out.append("\"sub_text\": ${jsonString(r.subText)}, ")
             out.append("\"actions\": ${jsonString(r.actions)}, ")
             out.append("\"channel\": ${jsonString(r.channelId)}, ")
             out.append("\"category\": ${jsonString(r.category)}, ")
@@ -114,6 +117,7 @@ object Exporter {
             out.append("\"during_quiet_hours\": ${r.duringQuietHours}, ")
             out.append("\"was_revoked\": ${r.wasRevoked}, ")
             out.append("\"revoked_at\": ${jsonString(r.revokedAt?.let(::iso))}, ")
+            out.append("\"remind_at\": ${jsonString(r.remindAt?.let(::iso))}, ")
             out.append("\"note\": ${jsonString(r.note)}")
             out.append("}")
             if (index != records.lastIndex) out.append(',')

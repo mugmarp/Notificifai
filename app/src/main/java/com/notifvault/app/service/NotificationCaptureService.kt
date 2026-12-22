@@ -108,7 +108,11 @@ class NotificationCaptureService : NotificationListenerService() {
         // Notifications posted while the service was disconnected are still in
         // the shade, so seed from them rather than starting with an empty vault.
         scope.launch {
-            try { activeNotifications?.forEach { handlePosted(it, seed = true) } } catch (e: Exception) { }
+            try {
+                activeNotifications?.forEach { handlePosted(it, seed = true) }
+            } catch (e: Exception) {
+                android.util.Log.w("NoticifaiCapture", "Initial seed failed: ${e.javaClass.simpleName}")
+            }
             maybeSweep()
         }
     }
@@ -121,7 +125,11 @@ class NotificationCaptureService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
         scope.launch {
-            try { handlePosted(sbn, seed = false) } catch (e: Exception) { }
+            try {
+                handlePosted(sbn, seed = false)
+            } catch (e: Exception) {
+                android.util.Log.w("NoticifaiCapture", "onNotificationPosted failed: ${e.javaClass.simpleName}")
+            }
         }
     }
 
@@ -136,12 +144,20 @@ class NotificationCaptureService : NotificationListenerService() {
         // Dismissals (REASON_CANCEL / REASON_CANCEL_ALL) and expirations (REASON_TIMEOUT)
         when (reason) {
             REASON_CLICK -> scope.launch {
-                try { db.setReadForKey(sbn.key, true) } catch (e: Exception) { }
+                try {
+                    db.setReadForKey(sbn.key, true)
+                } catch (e: Exception) {
+                    android.util.Log.w("NoticifaiCapture", "Mark read failed: ${e.javaClass.simpleName}")
+                }
             }
             REASON_APP_CANCEL,
             REASON_APP_CANCEL_ALL,
             -> scope.launch {
-                try { db.markRevokedForKey(sbn.key, System.currentTimeMillis()) } catch (e: Exception) { }
+                try {
+                    db.markRevokedForKey(sbn.key, System.currentTimeMillis())
+                } catch (e: Exception) {
+                    android.util.Log.w("NoticifaiCapture", "Mark revoked failed: ${e.javaClass.simpleName}")
+                }
             }
             else -> Unit
         }
@@ -328,7 +344,16 @@ class NotificationCaptureService : NotificationListenerService() {
         val now = System.currentTimeMillis()
         if (now - settings.lastSweepAt < 60L * 60L * 1000L) return
         settings.lastSweepAt = now
-        runCatching { db.sweep(settings.retentionDays, settings.maxStored, now) }
+        runCatching {
+            val removedIds = db.sweepAndRemovedReminderIds(
+                settings.retentionDays,
+                settings.maxStored,
+                now,
+            )
+            if (removedIds.isNotEmpty()) {
+                ReminderScheduler.cancelAll(this, removedIds)
+            }
+        }
     }
 
     private companion object {

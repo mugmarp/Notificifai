@@ -385,18 +385,26 @@ object NotificationClassifier {
         }
     }
 
+    private val technicalUnitTokenRegex = Regex("""^\d+(?:[.,]\d+)?[μµΩ°%a-zA-Z]{1,4}$""")
+    private val benignGreekUnitChars = setOf('μ', 'µ', 'Ω', 'Δ', 'π', 'Σ', 'λ')
+
     private fun hasMixedScriptHomoglyphs(text: String): Boolean =
-        text.split(whitespaceRegex).any { token ->
+        text.split(whitespaceRegex).any { rawToken ->
+            val token = rawToken.trim('.', ',', '!', '?', ';', ':', '(', ')', '[', ']', '{', '}', '\'', '"')
+            if (token.length < 3 || technicalUnitTokenRegex.matches(token)) return@any false
             var hasLatin = false
             var hasNonLatinLookalike = false
+            var letterCount = 0
             for (ch in token) {
+                if (ch.isLetter()) letterCount++
                 when (Character.UnicodeBlock.of(ch)) {
                     Character.UnicodeBlock.BASIC_LATIN -> if (ch.isLetter()) hasLatin = true
-                    Character.UnicodeBlock.CYRILLIC,
-                    Character.UnicodeBlock.GREEK,
-                    -> hasNonLatinLookalike = true
+                    Character.UnicodeBlock.CYRILLIC -> hasNonLatinLookalike = true
+                    Character.UnicodeBlock.GREEK -> {
+                        if (ch !in benignGreekUnitChars) hasNonLatinLookalike = true
+                    }
                 }
-                if (hasLatin && hasNonLatinLookalike) return@any true
+                if (hasLatin && hasNonLatinLookalike && letterCount >= 3) return@any true
             }
             false
         }

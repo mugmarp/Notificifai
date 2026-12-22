@@ -258,7 +258,8 @@ fun AppRulesScreen(viewModel: VaultViewModel) {
                                 AppCategoryFilter.USER -> !app.isSystem
                                 AppCategoryFilter.SYSTEM -> app.isSystem
                                 AppCategoryFilter.CUSTOM ->
-                                    (rules[app.packageName] ?: TrackMode.ALWAYS) != TrackMode.ALWAYS
+                                    (rules[app.packageName] ?: TrackMode.ALWAYS) != TrackMode.ALWAYS ||
+                                        app.packageName in settings.hiddenPackages
                                 AppCategoryFilter.HIDDEN -> app.packageName in settings.hiddenPackages
                             }
                         }
@@ -341,7 +342,7 @@ private fun AppRuleRow(
             colors.hairlineBorder,
         )
         TrackMode.UNREAD_ONLY -> Quad(
-            "Unread",
+            "No ongoing",
             colors.accentTintSurface,
             colors.accentTintContent,
             MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
@@ -477,7 +478,7 @@ private fun AppRuleRow(
                 ) {
                     listOf(
                         Triple(TrackMode.ALWAYS, "Always", "Record every notification"),
-                        Triple(TrackMode.UNREAD_ONLY, "Unread only", "Ignore ongoing alerts"),
+                        Triple(TrackMode.UNREAD_ONLY, "Skip ongoing", "Ignore persistent alerts (downloads, media, etc.)"),
                         Triple(TrackMode.NEVER, "Never", "Do not store anything"),
                     ).forEach { (value, title, subtitle) ->
                         DropdownMenuItem(

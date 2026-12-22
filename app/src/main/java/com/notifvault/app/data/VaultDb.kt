@@ -489,6 +489,30 @@ class VaultDb private constructor(
         0
     }
 
+    /**
+     * Runs the retention sweep atomically on the writer thread and returns any
+     * reminder-bearing row IDs removed so callers can cancel orphaned alarms.
+     */
+    fun sweepAndRemovedReminderIds(retentionDays: Int, maxStored: Int, now: Long): List<Long> = try {
+        runWriteSync {
+            val before = allReminderIds()
+            if (before.isEmpty()) {
+                sweepInternal(retentionDays, maxStored, now)
+                return@runWriteSync emptyList()
+            }
+            val removed = sweepInternal(retentionDays, maxStored, now)
+            if (removed <= 0) return@runWriteSync emptyList()
+            val remaining = allReminderIds().toHashSet()
+            before.filter { it !in remaining }
+        }
+    } catch (e: Exception) {
+        android.util.Log.w(TAG, "sweepAndRemovedReminderIds failed: ${e.javaClass.simpleName}")
+        emptyList()
+    }
+
+    /** Number of AES-GCM decryption failures observed during this process lifetime. */
+    fun decryptFailureCount(): Int = crypto.decryptFailureCount()
+
     private fun sweepInternal(retentionDays: Int, maxStored: Int, now: Long): Int {
         var removed = 0
         if (retentionDays > 0) {
@@ -883,6 +907,29 @@ class VaultDb private constructor(
         ).use { c ->
             buildList { while (c.moveToNext()) add(c.getLong(0) to c.getLong(1)) }
         }
+
+    /**
+     * Future (id, app_label, remind_at) tuples without decrypting message bodies,
+     * avoiding N+1 Keystore calls during boot/clock-change rescheduling.
+     */
+    fun futureReminderSchedulesWithLabel(now: Long): List<Triple<Long, String, Long>> =
+        readableDatabase.rawQuery(
+            "SELECT id, app_label, $COLUMN_REMIND_AT FROM $TABLE WHERE $COLUMN_REMIND_AT IS NOT NULL AND $COLUMN_REMIND_AT > ?",
+            arrayOf(now.toString()),
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(Triple(c.getLong(0), c.getString(1).orEmpty(), c.getLong(2)))
+                }
+            }
+        }
+
+    /** Cheap non-decrypting existence check used before displaying reminder alerts. */
+    fun recordExists(id: Long): Boolean =
+        readableDatabase.rawQuery(
+            "SELECT 1 FROM $TABLE WHERE id = ? LIMIT 1",
+            arrayOf(id.toString()),
+        ).use { c -> c.moveToFirst() }
 
     /** Every record ID currently holding a reminder (used to cancel alarms on wipe/sweep). */
     fun allReminderIds(): List<Long> =

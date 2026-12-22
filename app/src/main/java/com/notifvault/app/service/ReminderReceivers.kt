@@ -27,41 +27,51 @@ class ReminderReceiver : BroadcastReceiver() {
             .ifBlank { "Saved notification" }
 
         if (!ReminderScheduler.hasNotificationPermission(context)) return
-        ReminderScheduler.ensureChannel(context)
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (!VaultDb.get(context).recordExists(recordId)) return@launch
+                ReminderScheduler.ensureChannel(context)
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(ReminderScheduler.EXTRA_OPEN_RECORD_ID, recordId)
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(ReminderScheduler.EXTRA_OPEN_RECORD_ID, recordId)
+                }
+                val contentPendingIntent = PendingIntent.getActivity(
+                    context,
+                    ReminderScheduler.requestCodeFor(recordId),
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+
+                val publicNotification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_tile_capture)
+                    .setContentTitle("Noticifai reminder")
+                    .setContentText("Tap to review a saved alert")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .build()
+
+                val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_tile_capture)
+                    .setContentTitle("Follow-up · $appLabel")
+                    .setContentText("Tap to review this encrypted alert in your vault")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicNotification)
+                    .setContentIntent(contentPendingIntent)
+                    .setAutoCancel(true)
+                    .build()
+
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return@launch
+                manager.notify(ReminderScheduler.requestCodeFor(recordId), notification)
+            } catch (e: Exception) {
+                android.util.Log.w("ReminderReceiver", "Failed to show reminder: ${e.javaClass.simpleName}")
+            } finally {
+                pendingResult.finish()
+            }
         }
-        val contentPendingIntent = PendingIntent.getActivity(
-            context,
-            ReminderScheduler.requestCodeFor(recordId),
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val publicNotification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_tile_capture)
-            .setContentTitle("Noticifai reminder")
-            .setContentText("Tap to review a saved alert")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .build()
-
-        val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_tile_capture)
-            .setContentTitle("Follow-up · $appLabel")
-            .setContentText("Tap to review this encrypted alert in your vault")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(publicNotification)
-            .setContentIntent(contentPendingIntent)
-            .setAutoCancel(true)
-            .build()
-
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.notify(ReminderScheduler.requestCodeFor(recordId), notification)
     }
 }
 
@@ -83,12 +93,12 @@ class ReminderBootReceiver : BroadcastReceiver() {
             try {
                 val db = VaultDb.get(context)
                 val now = System.currentTimeMillis()
-                db.futureReminderSchedules(now).forEach { (id, remindAt) ->
-                    val label = db.recordById(id)?.appLabel.orEmpty().ifBlank { "Saved notification" }
+                db.futureReminderSchedulesWithLabel(now).forEach { (id, appLabel, remindAt) ->
+                    val label = appLabel.ifBlank { "Saved notification" }
                     ReminderScheduler.schedule(context, id, label, remindAt)
                 }
             } catch (e: Exception) {
-                android.util.Log.e("ReminderBootReceiver", "Failed to reschedule reminders", e)
+                android.util.Log.e("ReminderBootReceiver", "Failed to reschedule reminders: ${e.javaClass.simpleName}")
             } finally {
                 pendingResult.finish()
             }

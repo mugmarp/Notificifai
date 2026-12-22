@@ -30,7 +30,17 @@ class NotificationVaultApp : Application() {
             if (now - settings.lastSweepAt >= 60L * 60L * 1000L) {
                 settings.lastSweepAt = now
                 runCatching {
-                    db.sweep(settings.retentionDays, settings.maxStored, now)
+                    val removedIds = db.sweepAndRemovedReminderIds(
+                        settings.retentionDays,
+                        settings.maxStored,
+                        now,
+                    )
+                    if (removedIds.isNotEmpty()) {
+                        com.notifvault.app.service.ReminderScheduler.cancelAll(
+                            this@NotificationVaultApp,
+                            removedIds,
+                        )
+                    }
                 }
             }
         }

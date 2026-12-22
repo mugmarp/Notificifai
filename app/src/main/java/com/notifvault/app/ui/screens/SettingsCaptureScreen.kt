@@ -169,7 +169,7 @@ fun SettingsCaptureScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Per-app rules", style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            text = "Exclude apps or track unread alerts only",
+                            text = "Exclude apps or skip ongoing alerts",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

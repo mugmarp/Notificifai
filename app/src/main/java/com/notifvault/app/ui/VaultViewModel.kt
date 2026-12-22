@@ -158,6 +158,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     /** Full list of reminders sorted earliest/overdue first for RemindersSheet. */
     val reminders: StateFlow<List<NotificationRecord>> = _reminders.asStateFlow()
 
+    private val _decryptFailureCount = MutableStateFlow(0)
+    /** Count of AES-GCM decryption failures observed in this session. */
+    val decryptFailureCount: StateFlow<Int> = _decryptFailureCount.asStateFlow()
+
     private suspend fun refreshSummaryCounts() {
         val now = System.currentTimeMillis()
         val startOfToday = java.time.LocalDate.now()
@@ -179,6 +183,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _revokedCount.value = revoked
         _todayHourly.value = hourly
         _reminderCount.value = reminderCnt
+        _decryptFailureCount.value = db.decryptFailureCount()
     }
 
     fun refreshReminders() {
@@ -201,6 +206,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _hasMore.value = page.size > loadedSpan
         _records.value = page.take(loadedSpan)
         _matchCount.value = total
+        _decryptFailureCount.value = db.decryptFailureCount()
     }
 
     /** Called by the list as the user approaches the end. Safe to call often. */
@@ -436,14 +442,17 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val _artifacts = MutableStateFlow(VaultArtifactsState())
     val artifacts: StateFlow<VaultArtifactsState> = _artifacts.asStateFlow()
     private var artifactsJob: Job? = null
+    private var lastArtifactsKey: Triple<Long, Set<String>, Set<String>>? = null
 
     /** Streams the encrypted vault to rebuild the zero-permission Links & Entities hub index. */
-    fun refreshArtifacts() {
+    fun refreshArtifacts(force: Boolean = false) {
+        val excluded = settings.hiddenPackages
+        val trusted = settings.trustedSenders
+        val key = Triple(db.revision.value, excluded, trusted)
+        if (!force && _artifacts.value.isLoaded && lastArtifactsKey == key) return
         artifactsJob?.cancel()
         artifactsJob = viewModelScope.launch {
-            val excluded = settings.hiddenPackages
-            val trusted = settings.trustedSenders
-            _artifacts.value = withContext(Dispatchers.IO) {
+            val built = withContext(Dispatchers.IO) {
                 val acc = VaultArtifactsAccumulator(trustedSenders = trusted)
                 db.forEachMatching(HistoryFilter(excludedPackages = excluded)) { rec ->
                     ensureActive()
@@ -451,6 +460,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 acc.build()
             }
+            lastArtifactsKey = key
+            _artifacts.value = built
+            _decryptFailureCount.value = db.decryptFailureCount()
         }
     }
 
@@ -689,10 +701,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                val beforeIds = db.allReminderIds()
-                db.sweep(settings.retentionDays, settings.maxStored, System.currentTimeMillis())
-                val remaining = db.allReminderIds().toHashSet()
-                val removedIds = beforeIds.filter { it !in remaining }
+                val removedIds = db.sweepAndRemovedReminderIds(
+                    settings.retentionDays,
+                    settings.maxStored,
+                    System.currentTimeMillis(),
+                )
                 if (removedIds.isNotEmpty()) {
                     ReminderScheduler.cancelAll(app, removedIds)
                 }
@@ -781,6 +794,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             settings.lockFailedAttempts = 0
             settings.lockoutUntilMillis = 0L
         }
+    }
+
+    /** Saves a new PIN inside [viewModelScope] so leaving the screen cannot cancel hashing. */
+    fun saveNewPinInBackground(pin: String) {
+        viewModelScope.launch { saveNewPin(pin) }
     }
 
     fun removePin() = update {
