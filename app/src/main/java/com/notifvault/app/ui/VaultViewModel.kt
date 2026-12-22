@@ -21,6 +21,8 @@ import com.notifvault.app.util.LocalAssistant
 import com.notifvault.app.util.NotificationClassifier
 import com.notifvault.app.util.PinHasher
 import com.notifvault.app.util.SignalKind
+import com.notifvault.app.util.VaultArtifactsAccumulator
+import com.notifvault.app.util.VaultArtifactsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -406,6 +408,29 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     busiestWeekday = busiestWeekday,
                     busiestWeekdayCount = topWeekday?.value ?: 0,
                 )
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- artifacts
+
+    private val _artifacts = MutableStateFlow(VaultArtifactsState())
+    val artifacts: StateFlow<VaultArtifactsState> = _artifacts.asStateFlow()
+    private var artifactsJob: Job? = null
+
+    /** Streams the encrypted vault to rebuild the zero-permission Links & Entities hub index. */
+    fun refreshArtifacts() {
+        artifactsJob?.cancel()
+        artifactsJob = viewModelScope.launch {
+            val excluded = settings.hiddenPackages
+            val trusted = settings.trustedSenders
+            _artifacts.value = withContext(Dispatchers.IO) {
+                val acc = VaultArtifactsAccumulator(trustedSenders = trusted)
+                db.forEachMatching(HistoryFilter(excludedPackages = excluded)) { rec ->
+                    ensureActive()
+                    acc.accept(rec)
+                }
+                acc.build()
             }
         }
     }

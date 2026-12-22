@@ -85,6 +85,7 @@ import com.notifvault.app.ui.screens.SettingsPrivacyScreen
 import com.notifvault.app.ui.screens.SettingsRoute
 import com.notifvault.app.ui.screens.SettingsScreen
 import com.notifvault.app.ui.screens.SettingsStorageScreen
+import com.notifvault.app.ui.screens.VaultHubScreen
 import com.notifvault.app.ui.theme.LocalNoticifaiColors
 import com.notifvault.app.ui.theme.NotificationVaultTheme
 import com.notifvault.app.util.Exporter
@@ -115,6 +116,8 @@ class MainActivity : FragmentActivity() {
         }
     }
 }
+
+private const val ROUTE_VAULT_HUB = "hub"
 
 private enum class Tab(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     History("history", "History", Icons.Filled.Notifications),
@@ -341,6 +344,7 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                             accessGranted = accessGranted,
                             onExportCsv = { startExport(Exporter.Format.CSV) },
                             onExportJson = { startExport(Exporter.Format.JSON) },
+                            onOpenHub = { navController.navigate(ROUTE_VAULT_HUB) },
                         )
                     }
                     composable(Tab.Apps.route) {
@@ -356,6 +360,23 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                             onOpenRevoked = { windowDays ->
                                 viewModel.showRevokedOnly(windowDays)
                                 navigateToTab(Tab.History)
+                            },
+                            onOpenHub = { navController.navigate(ROUTE_VAULT_HUB) },
+                        )
+                    }
+                    composable(ROUTE_VAULT_HUB) {
+                        VaultHubScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenRecordId = { id ->
+                                scope.launch {
+                                    val found = viewModel.findRecord(id)
+                                    if (found != null) {
+                                        askDetail = found
+                                    } else {
+                                        Toast.makeText(context, "Alert is no longer in vault", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             },
                         )
                     }

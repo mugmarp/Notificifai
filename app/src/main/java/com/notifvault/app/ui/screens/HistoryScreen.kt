@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
@@ -136,6 +137,7 @@ fun HistoryScreen(
     accessGranted: Boolean,
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
+    onOpenHub: () -> Unit = {},
 ) {
     val records by viewModel.records.collectAsStateWithLifecycle()
     val filter by viewModel.filter.collectAsStateWithLifecycle()
@@ -205,13 +207,25 @@ fun HistoryScreen(
         if (parsed.recognizedCount > 0) {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             searchText = parsed.remainingText
+            val liveQuery = if (onlyCompleted) {
+                SearchQueryParser.stripTrailingIncompleteToken(parsed.remainingText)
+            } else {
+                parsed.remainingText
+            }
             viewModel.updateSearchFilter(
-                next = parsed.filterPatch.copy(text = parsed.remainingText),
+                next = parsed.filterPatch.copy(text = liveQuery),
                 dateLabel = parsed.dateLabel,
                 hasDatePatch = parsed.hasDatePatch,
             )
         } else {
-            viewModel.setSearchText(raw)
+            val liveQuery = if (onlyCompleted) {
+                SearchQueryParser.stripTrailingIncompleteToken(raw)
+            } else {
+                raw
+            }
+            if (liveQuery != filter.text) {
+                viewModel.setSearchText(liveQuery)
+            }
         }
     }
 
@@ -323,6 +337,16 @@ fun HistoryScreen(
                         },
                         modifier = Modifier.padding(end = 2.dp),
                     )
+                    IconButton(
+                        onClick = onOpenHub,
+                        modifier = Modifier.testTag("open_vault_hub_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = "Links & Entities hub",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     IconButton(
                         onClick = { viewModel.setOnlyStarred(!filter.onlyStarred) },
                         modifier = Modifier.testTag("quick_starred_button"),
@@ -446,13 +470,27 @@ fun HistoryScreen(
                 },
                 onToggleUnread = { viewModel.setOnlyUnread(!filter.onlyUnread) },
                 onToggleStarred = { viewModel.setOnlyStarred(!filter.onlyStarred) },
-                onToggleSecurity = { viewModel.toggleSignalFilter(SignalKind.SECURITY) },
-                onToggleFinance = { viewModel.toggleSignalFilter(SignalKind.FINANCE) },
-                onToggleDelivery = { viewModel.toggleSignalFilter(SignalKind.DELIVERY) },
-                onToggleMessages = { viewModel.toggleSignalFilter(SignalKind.MESSAGE) },
-                onTogglePromos = { viewModel.toggleSignalFilter(SignalKind.PROMO) },
-                onToggleFlagged = { viewModel.setOnlyFlagged(!filter.onlyFlagged) },
-                onToggleRevoked = { viewModel.setOnlyRevoked(!filter.onlyRevoked) },
+                onToggleSecurity = {
+                    applyLens(if (activeLens == HistoryLens.OTP) HistoryLens.ALL else HistoryLens.OTP)
+                },
+                onToggleFinance = {
+                    applyLens(if (activeLens == HistoryLens.FINANCE) HistoryLens.ALL else HistoryLens.FINANCE)
+                },
+                onToggleDelivery = {
+                    applyLens(if (activeLens == HistoryLens.ORDERS) HistoryLens.ALL else HistoryLens.ORDERS)
+                },
+                onToggleMessages = {
+                    applyLens(if (activeLens == HistoryLens.MESSAGES) HistoryLens.ALL else HistoryLens.MESSAGES)
+                },
+                onTogglePromos = {
+                    applyLens(if (activeLens == HistoryLens.PROMOS) HistoryLens.ALL else HistoryLens.PROMOS)
+                },
+                onToggleFlagged = {
+                    applyLens(if (activeLens == HistoryLens.FLAGGED) HistoryLens.ALL else HistoryLens.FLAGGED)
+                },
+                onToggleRevoked = {
+                    applyLens(if (activeLens == HistoryLens.RECOVERED) HistoryLens.ALL else HistoryLens.RECOVERED)
+                },
                 onToggleHideQuiet = { viewModel.setHideQuietHours(!filter.hideQuietHours) },
                 onOpenApps = { showAppFilter = true },
                 onOpenDates = { showDateFilter = true },

@@ -25,6 +25,7 @@ import com.notifvault.app.ui.screens.SettingsCaptureScreen
 import com.notifvault.app.ui.screens.SettingsPrivacyScreen
 import com.notifvault.app.ui.screens.SettingsScreen
 import com.notifvault.app.ui.screens.SettingsStorageScreen
+import com.notifvault.app.ui.screens.VaultHubScreen
 import com.notifvault.app.ui.theme.NotificationVaultTheme
 import com.notifvault.app.util.AssistantAnswer
 import org.junit.Test
@@ -108,6 +109,9 @@ class AppLaunchSmokeTest {
         }
         checkScreen("AnalyticsScreen") {
             AnalyticsScreen(viewModel())
+        }
+        checkScreen("VaultHubScreen") {
+            VaultHubScreen(viewModel(), onBack = {}, onOpenRecordId = {})
         }
         checkScreen("SettingsScreen") {
             SettingsScreen(viewModel(), accessGranted = false, {}, {}, {}, {})

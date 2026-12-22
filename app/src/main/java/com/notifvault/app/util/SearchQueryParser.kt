@@ -53,15 +53,42 @@ object SearchQueryParser {
         SearchSuggestion("has:phone", "has:phone", "Contains a phone number"),
         SearchSuggestion("has:email", "has:email", "Contains an email"),
         SearchSuggestion("has:note", "has:note", "Has your private note"),
+        SearchSuggestion("has:otp", "has:otp", "Contains a verification code"),
         SearchSuggestion("has:image", "has:image", "Included an image"),
         SearchSuggestion("is:unread", "is:unread", "Unread only"),
         SearchSuggestion("is:starred", "is:starred", "Starred only"),
         SearchSuggestion("date:today", "date:today", "Since midnight"),
+        SearchSuggestion("date:yesterday", "date:yesterday", "Previous calendar day"),
         SearchSuggestion("date:7d", "date:7d", "Last 7 days"),
         SearchSuggestion("date:30d", "date:30d", "Last 30 days"),
         SearchSuggestion("app:", "app:", "Filter by app name/package"),
         SearchSuggestion("from:", "from:", "Filter by sender or group"),
     )
+
+    private val knownTokenKeys = setOf(
+        "type", "category", "cat", "has", "is", "unread", "starred",
+        "flagged", "recovered", "revoked", "note", "notes", "app",
+        "from", "sender", "date", "when",
+    )
+
+    /**
+     * Strips a trailing incomplete token like `type:ot` or `has:` when computing the live
+     * free-text query so typing a token does not trigger wasted DB decrypt scans or flash
+     * "Nothing found" before the user finishes typing.
+     */
+    fun stripTrailingIncompleteToken(input: String): String {
+        val trimmed = input.trimEnd()
+        if (trimmed.isEmpty()) return ""
+        val lastToken = trimmed.substringAfterLast(' ')
+        val colonIdx = lastToken.indexOf(':')
+        if (colonIdx > 0) {
+            val key = lastToken.substring(0, colonIdx).lowercase(Locale.ROOT)
+            if (key in knownTokenKeys) {
+                return if (trimmed.contains(' ')) trimmed.substringBeforeLast(' ').trim() else ""
+            }
+        }
+        return trimmed
+    }
 
     // Matches key:"quoted value" OR key:value
     private val tokenRegex = Regex("""\b([a-zA-Z]+):(?:"([^"]+)"|([^\s]+))""")
@@ -321,6 +348,7 @@ object SearchQueryParser {
             if (filter.hasImage) add("Has image")
             if (filter.onlyUnread) add("Unread")
             if (filter.onlyStarred) add("Starred")
+            if (filter.hideQuietHours) add("Hide quiet")
             if (filter.packages.isNotEmpty()) add("${filter.packages.size} app(s)")
             if (filter.text.isNotBlank()) add("\"${filter.text.trim()}\"")
             if (filter.from != null) add(dateLabel ?: "Date range")

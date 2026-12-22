@@ -66,10 +66,9 @@ object EntityExtractor {
         if (text.isBlank()) return ExtractedEntities()
 
         val urls = NotificationClassifier.extractUrls(text)
-        // Strip URL spans before matching emails/phones so userinfo@host or URL IDs
-        // don't produce noisy duplicate chips.
+        // Strip URL spans longest-first so shorter prefix URLs cannot leave partial paths behind.
         var scrubbed = text
-        urls.forEach { scrubbed = scrubbed.replace(it, " ") }
+        urls.sortedByDescending { it.length }.forEach { scrubbed = scrubbed.replace(it, " ") }
 
         val emails = emailRegex.findAll(scrubbed)
             .map { it.value.trimEnd('.', ',', ';', ':') }
