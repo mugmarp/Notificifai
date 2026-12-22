@@ -1,6 +1,7 @@
 package com.notifvault.app.ui
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
@@ -79,6 +80,8 @@ import com.notifvault.app.ui.screens.AskSheet
 import com.notifvault.app.ui.screens.DetailSheet
 import com.notifvault.app.ui.screens.HistoryScreen
 import com.notifvault.app.ui.screens.LockScreen
+import com.notifvault.app.service.ReminderScheduler
+import com.notifvault.app.ui.screens.RemindersScreen
 import com.notifvault.app.ui.screens.SettingsAppearanceScreen
 import com.notifvault.app.ui.screens.SettingsCaptureScreen
 import com.notifvault.app.ui.screens.SettingsPrivacyScreen
@@ -91,13 +94,18 @@ import com.notifvault.app.ui.theme.NotificationVaultTheme
 import com.notifvault.app.util.Exporter
 import com.notifvault.app.util.NotificationAccess
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
 
+    private val pendingOpenRecordId = MutableStateFlow<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleReminderIntent(intent)
         enableEdgeToEdge()
         setContent {
             val viewModel: VaultViewModel = viewModel()
@@ -110,14 +118,33 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    VaultRoot(viewModel = viewModel)
+                    VaultRoot(
+                        viewModel = viewModel,
+                        pendingOpenRecordId = pendingOpenRecordId,
+                        onConsumeOpenRecordId = { pendingOpenRecordId.value = null },
+                    )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleReminderIntent(intent)
+    }
+
+    private fun handleReminderIntent(intent: Intent?) {
+        val id = intent?.getLongExtra(ReminderScheduler.EXTRA_OPEN_RECORD_ID, -1L) ?: -1L
+        if (id > 0L) {
+            pendingOpenRecordId.value = id
+            intent?.removeExtra(ReminderScheduler.EXTRA_OPEN_RECORD_ID)
         }
     }
 }
 
 private const val ROUTE_VAULT_HUB = "hub"
+private const val ROUTE_REMINDERS = "reminders"
 
 private enum class Tab(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     History("history", "History", Icons.Filled.Notifications),
@@ -128,7 +155,11 @@ private enum class Tab(val route: String, val label: String, val icon: androidx.
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VaultRoot(viewModel: VaultViewModel) {
+private fun VaultRoot(
+    viewModel: VaultViewModel,
+    pendingOpenRecordId: StateFlow<Long?>,
+    onConsumeOpenRecordId: () -> Unit,
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination
@@ -286,6 +317,17 @@ private fun VaultRoot(viewModel: VaultViewModel) {
 
     var showAskSheet by remember { mutableStateOf(false) }
     var askDetail by remember { mutableStateOf<NotificationRecord?>(null) }
+    val pendingRecordId by pendingOpenRecordId.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingRecordId) {
+        val targetId = pendingRecordId ?: return@LaunchedEffect
+        onConsumeOpenRecordId()
+        val found = viewModel.findRecord(targetId)
+        if (found != null) {
+            askDetail = found
+        } else {
+            Toast.makeText(context, "Alert is no longer in vault", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val navigateToTab: (Tab) -> Unit = { tab ->
         navController.navigate(tab.route) {
@@ -345,6 +387,7 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                             onExportCsv = { startExport(Exporter.Format.CSV) },
                             onExportJson = { startExport(Exporter.Format.JSON) },
                             onOpenHub = { navController.navigate(ROUTE_VAULT_HUB) },
+                            onOpenReminders = { navController.navigate(ROUTE_REMINDERS) },
                         )
                     }
                     composable(Tab.Apps.route) {
@@ -366,6 +409,23 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                     }
                     composable(ROUTE_VAULT_HUB) {
                         VaultHubScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenRecordId = { id ->
+                                scope.launch {
+                                    val found = viewModel.findRecord(id)
+                                    if (found != null) {
+                                        askDetail = found
+                                    } else {
+                                        Toast.makeText(context, "Alert is no longer in vault", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onOpenReminders = { navController.navigate(ROUTE_REMINDERS) },
+                        )
+                    }
+                    composable(ROUTE_REMINDERS) {
+                        RemindersScreen(
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() },
                             onOpenRecordId = { id ->
@@ -498,6 +558,15 @@ private fun VaultRoot(viewModel: VaultViewModel) {
                 Toast.makeText(
                     context,
                     if (cleaned == null) "Note removed" else "Note saved encrypted",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onSetReminder = { remindAt ->
+                viewModel.setReminder(record, remindAt)
+                askDetail = record.copy(remindAt = remindAt)
+                Toast.makeText(
+                    context,
+                    if (remindAt == null) "Reminder cleared" else "Reminder scheduled",
                     Toast.LENGTH_SHORT,
                 ).show()
             },

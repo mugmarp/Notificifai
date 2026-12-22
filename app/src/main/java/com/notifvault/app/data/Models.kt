@@ -54,6 +54,8 @@ data class NotificationRecord(
     val revokedAt: Long? = null,
     /** Optional user-authored private note, encrypted at rest in SQLite. */
     val note: String? = null,
+    /** Optional local follow-up reminder epoch millis (AlarmManager). */
+    val remindAt: Long? = null,
 ) {
     /** One-line summary used in the timeline and in exports. */
     fun searchableText(): String = buildString {
@@ -88,13 +90,15 @@ data class HistoryFilter(
     val hasNote: Boolean = false,
     val hasOtp: Boolean = false,
     val hasImage: Boolean = false,
+    val hasReminder: Boolean = false,
     val trustedSenders: Set<String> = emptySet(),
 ) {
     val isActive: Boolean
         get() = text.isNotBlank() || appQuery.isNotBlank() || senderQuery.isNotBlank() ||
             packages.isNotEmpty() || from != null || to != null || onlyUnread ||
             onlyStarred || hideQuietHours || signalKind != null || onlyFlagged ||
-            onlyRevoked || hasLink || hasPhone || hasEmail || hasNote || hasOtp || hasImage
+            onlyRevoked || hasLink || hasPhone || hasEmail || hasNote || hasOtp || hasImage ||
+            hasReminder
 }
 
 /** A row in the "which apps notify me the most" report. */

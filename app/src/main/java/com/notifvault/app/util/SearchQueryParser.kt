@@ -55,6 +55,7 @@ object SearchQueryParser {
         SearchSuggestion("has:note", "has:note", "Has your private note"),
         SearchSuggestion("has:otp", "has:otp", "Contains a verification code"),
         SearchSuggestion("has:image", "has:image", "Included an image"),
+        SearchSuggestion("has:reminder", "has:reminder", "Has a follow-up reminder"),
         SearchSuggestion("is:unread", "is:unread", "Unread only"),
         SearchSuggestion("is:starred", "is:starred", "Starred only"),
         SearchSuggestion("date:today", "date:today", "Since midnight"),
@@ -67,8 +68,8 @@ object SearchQueryParser {
 
     private val knownTokenKeys = setOf(
         "type", "category", "cat", "has", "is", "unread", "starred",
-        "flagged", "recovered", "revoked", "note", "notes", "app",
-        "from", "sender", "date", "when",
+        "flagged", "recovered", "revoked", "note", "notes", "remind", "reminder",
+        "app", "from", "sender", "date", "when",
     )
 
     /**
@@ -169,6 +170,7 @@ object SearchQueryParser {
                     "note", "notes" -> next = next.copy(hasNote = true)
                     "otp", "code", "codes" -> next = next.copy(hasOtp = true)
                     "image", "img", "photo" -> next = next.copy(hasImage = true)
+                    "reminder", "reminders", "remind", "alarm" -> next = next.copy(hasReminder = true)
                     else -> matched = false
                 }
 
@@ -178,6 +180,7 @@ object SearchQueryParser {
                     "flagged", "scam", "risky" -> next = next.copy(onlyFlagged = true, signalKind = null, onlyRevoked = false)
                     "recovered", "revoked", "deleted" -> next = next.copy(onlyRevoked = true, signalKind = null, onlyFlagged = false)
                     "note", "noted" -> next = next.copy(hasNote = true)
+                    "reminded", "reminder", "scheduled" -> next = next.copy(hasReminder = true)
                     else -> matched = false
                 }
 
@@ -199,6 +202,10 @@ object SearchQueryParser {
 
                 "note", "notes" -> if (valueLower == "true" || valueLower == "1" || valueLower == "yes") {
                     next = next.copy(hasNote = true)
+                } else matched = false
+
+                "remind", "reminder" -> if (valueLower == "true" || valueLower == "1" || valueLower == "yes") {
+                    next = next.copy(hasReminder = true)
                 } else matched = false
 
                 "app" -> if (value.isNotEmpty()) {
@@ -308,6 +315,7 @@ object SearchQueryParser {
         if (filter.hasNote) add(ActiveSearchChip("has_note", "Has: Note", SearchChipKind.HAS))
         if (filter.hasOtp) add(ActiveSearchChip("has_otp", "Has: OTP", SearchChipKind.HAS))
         if (filter.hasImage) add(ActiveSearchChip("has_image", "Has: Image", SearchChipKind.HAS))
+        if (filter.hasReminder) add(ActiveSearchChip("has_reminder", "Has: Reminder", SearchChipKind.HAS))
         if (filter.onlyUnread) add(ActiveSearchChip("unread", "Unread", SearchChipKind.FLAG))
         if (filter.onlyStarred) add(ActiveSearchChip("starred", "Starred", SearchChipKind.FLAG))
         if (filter.hideQuietHours) add(ActiveSearchChip("hide_quiet", "Hide quiet", SearchChipKind.FLAG))
@@ -325,6 +333,7 @@ object SearchQueryParser {
         "has_note" -> filter.copy(hasNote = false)
         "has_otp" -> filter.copy(hasOtp = false)
         "has_image" -> filter.copy(hasImage = false)
+        "has_reminder" -> filter.copy(hasReminder = false)
         "unread" -> filter.copy(onlyUnread = false)
         "starred" -> filter.copy(onlyStarred = false)
         "hide_quiet" -> filter.copy(hideQuietHours = false)
@@ -346,6 +355,7 @@ object SearchQueryParser {
             if (filter.hasNote) add("Has note")
             if (filter.hasOtp) add("Has OTP")
             if (filter.hasImage) add("Has image")
+            if (filter.hasReminder) add("Has reminder")
             if (filter.onlyUnread) add("Unread")
             if (filter.onlyStarred) add("Starred")
             if (filter.hideQuietHours) add("Hide quiet")

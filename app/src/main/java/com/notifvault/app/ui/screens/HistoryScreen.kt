@@ -138,6 +138,7 @@ fun HistoryScreen(
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
     onOpenHub: () -> Unit = {},
+    onOpenReminders: () -> Unit = {},
 ) {
     val records by viewModel.records.collectAsStateWithLifecycle()
     val filter by viewModel.filter.collectAsStateWithLifecycle()
@@ -147,6 +148,7 @@ fun HistoryScreen(
     val todayCount by viewModel.todayCount.collectAsStateWithLifecycle()
     val todayHourly by viewModel.todayHourly.collectAsStateWithLifecycle()
     val revokedCount by viewModel.revokedCount.collectAsStateWithLifecycle()
+    val reminderCount by viewModel.reminderCount.collectAsStateWithLifecycle()
     val hasMore by viewModel.hasMore.collectAsStateWithLifecycle()
     val paging by viewModel.paging.collectAsStateWithLifecycle()
     val activeDateLabel by viewModel.activeDateLabel.collectAsStateWithLifecycle()
@@ -375,6 +377,15 @@ fun HistoryScreen(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false },
                         ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (reminderCount > 0) "Reminders ($reminderCount)" else "Reminders")
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    onOpenReminders()
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Export CSV") },
                                 onClick = {
@@ -741,6 +752,15 @@ fun HistoryScreen(
                 Toast.makeText(
                     context,
                     if (cleaned == null) "Note removed" else "Note saved encrypted",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onSetReminder = { remindAt ->
+                viewModel.setReminder(record, remindAt)
+                detail = record.copy(remindAt = remindAt)
+                Toast.makeText(
+                    context,
+                    if (remindAt == null) "Reminder cleared" else "Reminder scheduled",
                     Toast.LENGTH_SHORT,
                 ).show()
             },

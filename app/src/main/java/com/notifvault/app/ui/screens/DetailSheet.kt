@@ -88,6 +88,7 @@ internal fun DetailSheet(
     onTrustSender: () -> Unit,
     onUntrustSender: () -> Unit,
     onSaveNote: (String?) -> Unit = {},
+    onSetReminder: (Long?) -> Unit = {},
     onFindSimilar: (text: String, packages: Set<String>, signalKind: SignalKind?) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
@@ -175,6 +176,14 @@ internal fun DetailSheet(
                         Pill(
                             text = "Note",
                             container = colors.cardSurfaceElevated,
+                            content = colors.accentTintContent,
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        )
+                    }
+                    if (record.remindAt != null) {
+                        Pill(
+                            text = "Reminder",
+                            container = colors.accentTintSurface,
                             content = colors.accentTintContent,
                             borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                         )
@@ -272,8 +281,7 @@ internal fun DetailSheet(
                         if (isRisky) {
                             pendingRiskyUrl = rawUrl
                         } else {
-                            val normalized = EntityExtractor.normalizeUrlForIntent(rawUrl)
-                            launchExternalIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                            openSafeUrl(context, rawUrl)
                         }
                     },
                     onPhoneClick = { phone -> selectedPhone = phone },
@@ -285,6 +293,12 @@ internal fun DetailSheet(
                 recordId = record.id,
                 note = record.note,
                 onSaveNote = onSaveNote,
+            )
+
+            RemindMeCard(
+                recordId = record.id,
+                remindAt = record.remindAt,
+                onSetReminder = onSetReminder,
             )
 
             FindSimilarCard(
@@ -454,8 +468,7 @@ internal fun DetailSheet(
             reasons = urlReasons,
             onDismiss = { pendingRiskyUrl = null },
             onOpenAnyway = {
-                val normalized = EntityExtractor.normalizeUrlForIntent(rawUrl)
-                launchExternalIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                openSafeUrl(context, rawUrl)
             },
         )
     }

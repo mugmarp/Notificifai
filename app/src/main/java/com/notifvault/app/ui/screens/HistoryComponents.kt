@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
@@ -55,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -528,7 +530,9 @@ internal fun NotificationRow(
                                                 1.dp,
                                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
                                             ),
-                                            modifier = Modifier.testTag("copy_otp_${record.id}"),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("copy_otp_${record.id}"),
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -588,6 +592,14 @@ internal fun NotificationRow(
                                         Icon(
                                             imageVector = Icons.Filled.StickyNote2,
                                             contentDescription = "Has private note",
+                                            modifier = Modifier.size(13.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (record.remindAt != null) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Alarm,
+                                            contentDescription = "Reminder scheduled",
                                             modifier = Modifier.size(13.dp),
                                             tint = MaterialTheme.colorScheme.primary,
                                         )

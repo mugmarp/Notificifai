@@ -16,6 +16,7 @@ import com.notifvault.app.data.TrackMode
 import com.notifvault.app.data.VaultDb
 import com.notifvault.app.service.CaptureBus
 import com.notifvault.app.service.CaptureTileService
+import com.notifvault.app.service.ReminderScheduler
 import com.notifvault.app.util.AssistantAnswer
 import com.notifvault.app.util.LocalAssistant
 import com.notifvault.app.util.NotificationClassifier
@@ -149,6 +150,14 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     /** Hourly distribution since local midnight for History's compact Daily Pulse Ribbon. */
     val todayHourly: StateFlow<IntArray> = _todayHourly.asStateFlow()
 
+    private val _reminderCount = MutableStateFlow(0)
+    /** Total saved alerts with an active or overdue follow-up reminder. */
+    val reminderCount: StateFlow<Int> = _reminderCount.asStateFlow()
+
+    private val _reminders = MutableStateFlow<List<NotificationRecord>>(emptyList())
+    /** Full list of reminders sorted earliest/overdue first for RemindersSheet. */
+    val reminders: StateFlow<List<NotificationRecord>> = _reminders.asStateFlow()
+
     private suspend fun refreshSummaryCounts() {
         val now = System.currentTimeMillis()
         val startOfToday = java.time.LocalDate.now()
@@ -156,18 +165,28 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             .toInstant()
             .toEpochMilli()
         val excluded = settings.hiddenPackages
-        val (total, today, revoked, hourly) = withContext(Dispatchers.IO) {
+        val (total, today, revoked, hourly, reminderCnt) = withContext(Dispatchers.IO) {
             SummaryCounts(
                 total = db.countAll(),
                 today = db.countBetween(startOfToday, now, excluded),
                 revoked = db.revokedCount(excluded),
                 todayHourly = db.hourlyHistogram(startOfToday, excluded),
+                reminderCount = db.reminderCount(),
             )
         }
         _settingsState.value = _settingsState.value.copy(totalStored = total)
         _todayCount.value = today
         _revokedCount.value = revoked
         _todayHourly.value = hourly
+        _reminderCount.value = reminderCnt
+    }
+
+    fun refreshReminders() {
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) { db.allReminders() }
+            _reminders.value = list
+            _reminderCount.value = list.size
+        }
     }
 
     /**
@@ -638,22 +657,45 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         db.setNote(record.id, note)
     }
 
+    fun setReminder(record: NotificationRecord, remindAt: Long?) {
+        val app = getApplication<Application>()
+        db.setReminder(record.id, remindAt)
+        if (remindAt == null) {
+            ReminderScheduler.cancel(app, record.id)
+        } else {
+            ReminderScheduler.schedule(app, record.id, record.appLabel, remindAt)
+        }
+    }
+
     fun markAllRead() {
         db.markAllRead()
     }
 
     fun delete(record: NotificationRecord) {
+        ReminderScheduler.cancel(getApplication(), record.id)
         db.delete(record.id)
     }
 
     fun deleteAll() {
-        db.deleteAll()
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val ids = withContext(Dispatchers.IO) { db.allReminderIds() }
+            ReminderScheduler.cancelAll(app, ids)
+            db.deleteAll()
+        }
     }
 
     fun runSweepNow() {
+        val app = getApplication<Application>()
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
+                val beforeIds = db.allReminderIds()
                 db.sweep(settings.retentionDays, settings.maxStored, System.currentTimeMillis())
+                val remaining = db.allReminderIds().toHashSet()
+                val removedIds = beforeIds.filter { it !in remaining }
+                if (removedIds.isNotEmpty()) {
+                    ReminderScheduler.cancelAll(app, removedIds)
+                }
             }
             refreshSettings()
         }
@@ -860,6 +902,7 @@ private data class SummaryCounts(
     val today: Int,
     val revoked: Int,
     val todayHourly: IntArray,
+    val reminderCount: Int,
 )
 
 private data class WindowBounds(

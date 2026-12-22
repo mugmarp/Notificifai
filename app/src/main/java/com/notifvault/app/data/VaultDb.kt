@@ -77,7 +77,8 @@ class VaultDb private constructor(
                 starred          INTEGER NOT NULL DEFAULT 0,
                 was_revoked      INTEGER NOT NULL DEFAULT 0,
                 revoked_at       INTEGER,
-                note             TEXT
+                note             TEXT,
+                remind_at        INTEGER
             )
             """.trimIndent(),
         )
@@ -87,6 +88,7 @@ class VaultDb private constructor(
         db.execSQL("CREATE INDEX idx_package ON $TABLE (package_name, posted_at DESC)")
         db.execSQL("CREATE INDEX idx_starred ON $TABLE (starred, posted_at DESC)")
         db.execSQL("CREATE INDEX idx_revoked ON $TABLE (was_revoked, posted_at DESC)")
+        db.execSQL("CREATE INDEX idx_remind_at ON $TABLE (remind_at)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -97,6 +99,10 @@ class VaultDb private constructor(
         }
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE $TABLE ADD COLUMN note TEXT")
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE $TABLE ADD COLUMN remind_at INTEGER")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_remind_at ON $TABLE (remind_at)")
         }
     }
 
@@ -252,6 +258,9 @@ class VaultDb private constructor(
                 if (encNote != null) {
                     values.put(COLUMN_NOTE, encNote)
                 }
+                if (record.remindAt != null) {
+                    values.put(COLUMN_REMIND_AT, record.remindAt)
+                }
                 db.insertOrThrow(TABLE, null, values)
             } else {
                 val contentChanged = oldTitle != effectiveTitle ||
@@ -313,6 +322,33 @@ class VaultDb private constructor(
                 android.util.Log.e(TAG, "setNote failed", e)
             }
         }
+    }
+
+    /** Schedules or clears a local follow-up reminder timestamp for [id]. */
+    fun setReminder(id: Long, remindAt: Long?) {
+        writeExecutor.execute {
+            try {
+                val values = ContentValues().apply {
+                    if (remindAt == null) putNull(COLUMN_REMIND_AT)
+                    else put(COLUMN_REMIND_AT, remindAt)
+                }
+                val updated = writableDatabase.update(TABLE, values, "id = ?", arrayOf(id.toString()))
+                if (updated > 0) touch()
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "setReminder failed", e)
+            }
+        }
+    }
+
+    /** Synchronous reminder write for unit tests and boot/receiver workflows. */
+    fun setReminderSync(id: Long, remindAt: Long?): Boolean = runWriteSync {
+        val values = ContentValues().apply {
+            if (remindAt == null) putNull(COLUMN_REMIND_AT)
+            else put(COLUMN_REMIND_AT, remindAt)
+        }
+        val updated = writableDatabase.update(TABLE, values, "id = ?", arrayOf(id.toString()))
+        if (updated > 0) touch()
+        updated > 0
     }
 
     fun setReadForKey(sbnKey: String, read: Boolean) {
@@ -397,7 +433,7 @@ class VaultDb private constructor(
             var changed = 0
             try {
                 db.rawQuery(
-                    "SELECT id, title, body, sub_text, sender, conversation FROM $TABLE",
+                    "SELECT id, title, body, sub_text, sender, conversation, $COLUMN_NOTE FROM $TABLE",
                     null,
                 ).use { c ->
                     while (c.moveToNext()) {
@@ -407,12 +443,14 @@ class VaultDb private constructor(
                         val subText = if (c.isNull(3)) null else c.getString(3)
                         val sender = if (c.isNull(4)) null else c.getString(4)
                         val conv = if (c.isNull(5)) null else c.getString(5)
+                        val note = if (c.isNull(6)) null else c.getString(6)
 
                         val needsUpgrade = (!title.isNullOrEmpty() && !crypto.isEncrypted(title)) ||
                             (!body.isNullOrEmpty() && !crypto.isEncrypted(body)) ||
                             (!subText.isNullOrEmpty() && !crypto.isEncrypted(subText)) ||
                             (!sender.isNullOrEmpty() && !crypto.isEncrypted(sender)) ||
-                            (!conv.isNullOrEmpty() && !crypto.isEncrypted(conv))
+                            (!conv.isNullOrEmpty() && !crypto.isEncrypted(conv)) ||
+                            (!note.isNullOrEmpty() && !crypto.isEncrypted(note))
                         if (!needsUpgrade) continue
 
                         val values = ContentValues().apply {
@@ -421,6 +459,9 @@ class VaultDb private constructor(
                             put("sub_text", crypto.encrypt(subText))
                             put("sender", crypto.encrypt(sender))
                             put("conversation", crypto.encrypt(conv))
+                            if (!note.isNullOrEmpty()) {
+                                put(COLUMN_NOTE, crypto.encrypt(note))
+                            }
                         }
                         db.update(TABLE, values, "id = ?", arrayOf(id.toString()))
                         changed++
@@ -690,6 +731,7 @@ class VaultDb private constructor(
         if (filter.onlyRevoked) where += "was_revoked = 1"
         if (filter.hasImage) where += "has_image = 1"
         if (filter.hasNote) where += "note IS NOT NULL AND note != ''"
+        if (filter.hasReminder) where += "$COLUMN_REMIND_AT IS NOT NULL"
 
         return where to args
     }
@@ -816,6 +858,41 @@ class VaultDb private constructor(
         ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
     }
 
+    /** Count of alerts with an active or overdue follow-up reminder. */
+    fun reminderCount(): Int =
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE WHERE $COLUMN_REMIND_AT IS NOT NULL",
+            null,
+        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** All alerts with a follow-up reminder set, earliest/overdue first. */
+    fun allReminders(): List<NotificationRecord> =
+        readableDatabase.rawQuery(
+            "SELECT * FROM $TABLE WHERE $COLUMN_REMIND_AT IS NOT NULL ORDER BY $COLUMN_REMIND_AT ASC",
+            null,
+        ).use { c ->
+            val idx = RecordCursorIndices(c)
+            buildList { while (c.moveToNext()) add(c.toRecord(idx)) }
+        }
+
+    /** Future (id, remind_at) pairs for AlarmManager rescheduling after boot/time change. */
+    fun futureReminderSchedules(now: Long): List<Pair<Long, Long>> =
+        readableDatabase.rawQuery(
+            "SELECT id, $COLUMN_REMIND_AT FROM $TABLE WHERE $COLUMN_REMIND_AT IS NOT NULL AND $COLUMN_REMIND_AT > ?",
+            arrayOf(now.toString()),
+        ).use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0) to c.getLong(1)) }
+        }
+
+    /** Every record ID currently holding a reminder (used to cancel alarms on wipe/sweep). */
+    fun allReminderIds(): List<Long> =
+        readableDatabase.rawQuery(
+            "SELECT id FROM $TABLE WHERE $COLUMN_REMIND_AT IS NOT NULL",
+            null,
+        ).use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0)) }
+        }
+
     /**
      * Streams every record matching [filter] without materialising a full list,
      * cutting memory pressure for Insights aggregation over large windows.
@@ -880,6 +957,7 @@ class VaultDb private constructor(
         val wasRevoked = c.getColumnIndexOrThrow("was_revoked")
         val revokedAt = c.getColumnIndexOrThrow("revoked_at")
         val note = c.getColumnIndexOrThrow(COLUMN_NOTE)
+        val remindAt = c.getColumnIndexOrThrow(COLUMN_REMIND_AT)
     }
 
     private fun Cursor.toRecord(idx: RecordCursorIndices): NotificationRecord = NotificationRecord(
@@ -907,12 +985,13 @@ class VaultDb private constructor(
         wasRevoked = getInt(idx.wasRevoked) == 1,
         revokedAt = if (isNull(idx.revokedAt)) null else getLong(idx.revokedAt),
         note = crypto.decrypt(if (isNull(idx.note)) null else getString(idx.note)),
+        remindAt = if (isNull(idx.remindAt)) null else getLong(idx.remindAt),
     )
 
     companion object {
         private const val TAG = "VaultDb"
         private const val DB_NAME = "notification_vault.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
         private const val TABLE = "notifications"
 
         private val deletionPlaceholderRegex = Regex(
@@ -935,6 +1014,7 @@ class VaultDb private constructor(
         private const val COLUMN_STARRED = "starred"
         private const val COLUMN_READ = "is_read"
         private const val COLUMN_NOTE = "note"
+        private const val COLUMN_REMIND_AT = "remind_at"
 
         @Volatile
         private var instance: VaultDb? = null

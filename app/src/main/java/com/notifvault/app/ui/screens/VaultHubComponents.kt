@@ -588,7 +588,12 @@ internal fun OtpArchiveRow(
 }
 
 internal fun openSafeUrl(context: android.content.Context, url: String) {
-    val parsed = Uri.parse(url)
-    val safeUri = if (parsed.scheme.isNullOrBlank()) Uri.parse("https://$url") else parsed
-    launchExternalIntent(context, Intent(Intent.ACTION_VIEW, safeUri))
+    val normalized = EntityExtractor.normalizeUrlForIntent(url)
+    val parsed = Uri.parse(normalized)
+    val scheme = parsed.scheme?.lowercase(java.util.Locale.ROOT)
+    if (scheme != "http" && scheme != "https") {
+        Toast.makeText(context, "Unsupported link scheme", Toast.LENGTH_SHORT).show()
+        return
+    }
+    launchExternalIntent(context, Intent(Intent.ACTION_VIEW, parsed))
 }

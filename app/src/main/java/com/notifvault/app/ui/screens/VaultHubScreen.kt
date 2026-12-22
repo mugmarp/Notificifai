@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
@@ -92,6 +93,7 @@ fun VaultHubScreen(
     viewModel: VaultViewModel,
     onBack: () -> Unit,
     onOpenRecordId: (Long) -> Unit,
+    onOpenReminders: () -> Unit = {},
 ) {
     val artifacts by viewModel.artifacts.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
@@ -226,6 +228,18 @@ fun VaultHubScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = onOpenReminders,
+                        modifier = Modifier.testTag("hub_open_reminders_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Alarm,
+                            contentDescription = "Open reminders",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 },
             )

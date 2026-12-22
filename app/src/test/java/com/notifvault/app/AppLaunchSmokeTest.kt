@@ -20,6 +20,7 @@ import com.notifvault.app.ui.screens.AskSheet
 import com.notifvault.app.ui.screens.DetailSheet
 import com.notifvault.app.ui.screens.HistoryScreen
 import com.notifvault.app.ui.screens.NotificationRow
+import com.notifvault.app.ui.screens.RemindersScreen
 import com.notifvault.app.ui.screens.SettingsAppearanceScreen
 import com.notifvault.app.ui.screens.SettingsCaptureScreen
 import com.notifvault.app.ui.screens.SettingsPrivacyScreen
@@ -61,6 +62,7 @@ class AppLaunchSmokeTest {
             wasRevoked = revoked,
             revokedAt = if (revoked) System.currentTimeMillis() else null,
             note = if (revoked) "Saved private note" else null,
+            remindAt = if (revoked) System.currentTimeMillis() + 3_600_000L else null,
         )
 
     private fun checkScreen(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {
@@ -112,6 +114,9 @@ class AppLaunchSmokeTest {
         }
         checkScreen("VaultHubScreen") {
             VaultHubScreen(viewModel(), onBack = {}, onOpenRecordId = {})
+        }
+        checkScreen("RemindersScreen") {
+            RemindersScreen(viewModel(), onBack = {}, onOpenRecordId = {})
         }
         checkScreen("SettingsScreen") {
             SettingsScreen(viewModel(), accessGranted = false, {}, {}, {}, {})
