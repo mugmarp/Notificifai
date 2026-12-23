@@ -196,4 +196,85 @@ class ReminderAndAuditPhase4Test {
         assertEquals("exp", answer.matches.first().key)
         assertEquals(true, answer.suggestedFilter?.hasReminder)
     }
+
+    @Test
+    fun resetDecryptFailureCountAndAtomicDeleteAllWork() {
+        assertEquals("", crypto.decrypt("enc:v1:not-valid-base64!!!"))
+        assertTrue(db.decryptFailureCount() > 0)
+        db.resetDecryptFailureCount()
+        assertEquals(0, db.decryptFailureCount())
+
+        val now = 2_000_000_000L
+        db.saveSync(sample("a", postedAt = now, remindAt = now + 10_000L))
+        db.saveSync(sample("b", postedAt = now + 1_000L, remindAt = null))
+        db.saveSync(sample("c", postedAt = now + 2_000L, remindAt = now + 20_000L))
+        val expectedIds = db.allReminderIds().toSet()
+        assertEquals(2, expectedIds.size)
+
+        val removedIds = db.deleteAllAndRemovedReminderIds().toSet()
+        assertEquals(expectedIds, removedIds)
+        assertEquals(0, db.countAll())
+        assertTrue(db.allReminderIds().isEmpty())
+    }
+
+    @Test
+    fun localAssistantForwardsHasReminderOnCompoundQueriesAndScopesDueToday() {
+        val zone = ZoneId.of("UTC")
+        val now = LocalDateTime.of(2026, 12, 22, 10, 0).atZone(zone).toInstant().toEpochMilli()
+        val yesterday = LocalDateTime.of(2026, 12, 21, 18, 0).atZone(zone).toInstant().toEpochMilli()
+        val laterToday = LocalDateTime.of(2026, 12, 22, 19, 0).atZone(zone).toInstant().toEpochMilli()
+        val tomorrow = LocalDateTime.of(2026, 12, 23, 9, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val compoundQueries = listOf(
+            "reminded OTPs",
+            "flagged reminders",
+            "finance reminders",
+            "order reminders",
+            "promo reminders",
+            "recovered reminders",
+        )
+        compoundQueries.forEach { query ->
+            val result = com.notifvault.app.util.LocalAssistant.answer(query, emptyList(), now = now, zone = zone)
+            assertEquals("Expected hasReminder=true for '$query'", true, result.suggestedFilter?.hasReminder)
+        }
+
+        // Pure reminder query with "today" should not pre-filter by postedAt
+        val pre = com.notifvault.app.util.LocalAssistant.preFilterFor("reminders today", now = now, zone = zone)
+        assertTrue(pre.hasReminder)
+        assertNull(pre.from)
+        assertNull(pre.to)
+
+        // Alert posted yesterday but due later today MUST match "reminders today"; tomorrow MUST NOT
+        val dueLaterToday = sample("today", postedAt = yesterday, remindAt = laterToday)
+        val dueTomorrow = sample("tomorrow", postedAt = now, remindAt = tomorrow)
+        val todayAnswer = com.notifvault.app.util.LocalAssistant.answer(
+            "reminders today",
+            listOf(dueLaterToday, dueTomorrow),
+            now = now,
+            zone = zone,
+        )
+        assertEquals(listOf("today"), todayAnswer.matches.map { it.key })
+        assertEquals(true, todayAnswer.suggestedFilter?.hasReminder)
+        assertNull(todayAnswer.suggestedFilter?.from)
+        assertNull(todayAnswer.suggestedFilter?.to)
+    }
+
+    @Test
+    fun reminderReceiverIgnoresMissingRecord() {
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+        org.robolectric.Shadows.shadowOf(context as android.app.Application)
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        assertTrue(ReminderScheduler.hasNotificationPermission(context))
+
+        val receiver = com.notifvault.app.service.ReminderReceiver()
+        val intent = android.content.Intent(ReminderScheduler.ACTION_FIRE_REMINDER).apply {
+            putExtra(ReminderScheduler.EXTRA_RECORD_ID, 999_999L)
+            putExtra(ReminderScheduler.EXTRA_APP_LABEL, "Chat")
+        }
+        receiver.onReceive(context, intent)
+        // Brief pause for background coroutine to finish check
+        Thread.sleep(150)
+        assertTrue(shadowNm.allNotifications.isEmpty())
+    }
 }

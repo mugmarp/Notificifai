@@ -169,7 +169,7 @@ fun SettingsScreen(
                     Pill(
                         text = when {
                             !accessGranted -> "Access off"
-                            settings.masterEnabled -> "• Saving"
+                            settings.masterEnabled -> "Live"
                             else -> "Paused"
                         },
                         container = if (isSaving) colors.cardSurfaceElevated else colors.dangerSurface,

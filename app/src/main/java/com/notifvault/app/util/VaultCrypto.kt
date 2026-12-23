@@ -37,6 +37,10 @@ class VaultCrypto(private val keyProvider: KeyProvider) {
 
     fun decryptFailureCount(): Int = decryptFailureCounter.get()
 
+    fun resetDecryptFailureCount() {
+        decryptFailureCounter.set(0)
+    }
+
     private fun recordDecryptFailure(reason: String) {
         val count = decryptFailureCounter.incrementAndGet()
         if (count == 1 || count % 50 == 0) {

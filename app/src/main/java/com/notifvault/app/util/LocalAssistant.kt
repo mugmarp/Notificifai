@@ -89,14 +89,22 @@ object LocalAssistant {
 
         val lower = raw.lowercase(Locale.getDefault())
         val (window, _) = parseTimeWindow(lower, now, zone)
+        val hasReminder = reminderIntentRegex.containsMatchIn(lower)
+        val isPureReminderQuery = hasReminder &&
+            !otpIntentRegex.containsMatchIn(lower) &&
+            !flaggedIntentRegex.containsMatchIn(lower) &&
+            !financeIntentRegex.containsMatchIn(lower) &&
+            !deliveryIntentRegex.containsMatchIn(lower) &&
+            !promoIntentRegex.containsMatchIn(lower) &&
+            !revokedIntentRegex.containsMatchIn(lower)
         return HistoryFilter(
-            from = window?.from,
-            to = window?.to,
+            from = if (isPureReminderQuery) null else window?.from,
+            to = if (isPureReminderQuery) null else window?.to,
             excludedPackages = excludedPackages,
             onlyRevoked = revokedIntentRegex.containsMatchIn(lower),
             onlyStarred = starredIntentRegex.containsMatchIn(lower),
             onlyUnread = unreadIntentRegex.containsMatchIn(lower),
-            hasReminder = reminderIntentRegex.containsMatchIn(lower),
+            hasReminder = hasReminder,
         )
     }
 
@@ -165,6 +173,7 @@ object LocalAssistant {
                     onlyRevoked = wantRevoked,
                     onlyStarred = wantStarred,
                     onlyUnread = wantUnread,
+                    hasReminder = wantReminder,
                 )
                 if (matchesWithCode.isEmpty()) {
                     AssistantAnswer(
@@ -207,6 +216,7 @@ object LocalAssistant {
                     onlyRevoked = wantRevoked,
                     onlyStarred = wantStarred,
                     onlyUnread = wantUnread,
+                    hasReminder = wantReminder,
                 )
                 if (hits.isEmpty()) {
                     AssistantAnswer(
@@ -245,6 +255,7 @@ object LocalAssistant {
                         onlyRevoked = wantRevoked,
                         onlyStarred = wantStarred,
                         onlyUnread = wantUnread,
+                        hasReminder = wantReminder,
                     ),
                     dateLabel = window?.label,
                 )
@@ -268,6 +279,7 @@ object LocalAssistant {
                         onlyRevoked = wantRevoked,
                         onlyStarred = wantStarred,
                         onlyUnread = wantUnread,
+                        hasReminder = wantReminder,
                     ),
                     dateLabel = window?.label,
                 )
@@ -291,6 +303,7 @@ object LocalAssistant {
                         onlyRevoked = wantRevoked,
                         onlyStarred = wantStarred,
                         onlyUnread = wantUnread,
+                        hasReminder = wantReminder,
                     ),
                     dateLabel = window?.label,
                 )
@@ -303,6 +316,7 @@ object LocalAssistant {
                     onlyRevoked = true,
                     onlyStarred = wantStarred,
                     onlyUnread = wantUnread,
+                    hasReminder = wantReminder,
                 )
                 if (scoped.isEmpty()) {
                     AssistantAnswer(
@@ -325,30 +339,48 @@ object LocalAssistant {
             }
 
             wantReminder -> {
-                val sorted = scoped.sortedBy { it.remindAt ?: Long.MAX_VALUE }
+                val dueWindow = if (todayRegex.containsMatchIn(lower)) {
+                    val anchorDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+                    val todayStart = anchorDate.atStartOfDay(zone).toInstant().toEpochMilli()
+                    val todayEnd = anchorDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
+                    TimeWindow("Today", todayStart, todayEnd)
+                } else {
+                    window
+                }
+                val dueScoped = records
+                    .asSequence()
+                    .filter { rec -> rec.remindAt != null }
+                    .filter { rec -> !wantRevoked || rec.wasRevoked }
+                    .filter { rec -> !wantStarred || rec.starred }
+                    .filter { rec -> !wantUnread || !rec.isRead }
+                    .filter { rec ->
+                        val remindAt = rec.remindAt ?: return@filter false
+                        dueWindow == null || remindAt in dueWindow.from..dueWindow.to
+                    }
+                    .sortedBy { it.remindAt ?: Long.MAX_VALUE }
+                    .toList()
+                val dueSuffix = dueWindow?.let { " (${it.label.lowercase(Locale.getDefault())})" }.orEmpty()
                 val suggested = HistoryFilter(
-                    from = window?.from,
-                    to = window?.to,
                     hasReminder = true,
                     onlyRevoked = wantRevoked,
                     onlyStarred = wantStarred,
                     onlyUnread = wantUnread,
                 )
-                if (sorted.isEmpty()) {
+                if (dueScoped.isEmpty()) {
                     AssistantAnswer(
-                        headline = "No reminders found$suffix",
+                        headline = "No reminders found$dueSuffix",
                         detail = "Set a local follow-up reminder from any notification's detail sheet.",
                         suggestedFilter = suggested,
-                        dateLabel = window?.label,
+                        dateLabel = dueWindow?.label,
                     )
                 } else {
-                    val noun = if (sorted.size == 1) "reminder" else "reminders"
+                    val noun = if (dueScoped.size == 1) "reminder" else "reminders"
                     AssistantAnswer(
-                        headline = "${sorted.size} $noun scheduled$suffix",
+                        headline = "${dueScoped.size} $noun scheduled$dueSuffix",
                         detail = "Sorted soonest / overdue first.",
-                        matches = sorted.take(6),
+                        matches = dueScoped.take(6),
                         suggestedFilter = suggested,
-                        dateLabel = window?.label,
+                        dateLabel = dueWindow?.label,
                     )
                 }
             }

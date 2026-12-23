@@ -526,6 +526,9 @@ class VaultDb private constructor(
     /** Number of AES-GCM decryption failures observed during this process lifetime. */
     fun decryptFailureCount(): Int = crypto.decryptFailureCount()
 
+    /** Clears the in-memory decryption failure counter (e.g., after wiping the vault). */
+    fun resetDecryptFailureCount() = crypto.resetDecryptFailureCount()
+
     private fun sweepInternal(retentionDays: Int, maxStored: Int, now: Long): Int {
         var removed = 0
         if (retentionDays > 0) {

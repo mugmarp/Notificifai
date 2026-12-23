@@ -292,11 +292,12 @@ class SettingsStoreAndVaultDbTest {
         val firstRevokedAt = recovered.revokedAt
         assertTrue(firstRevokedAt != null)
 
-        // Subsequent app-cancel event keeps the original revokedAt timestamp
+        // Subsequent app-cancel event keeps the original revokedAt timestamp and unread state
         db.markRevokedForKey("msg-1", now + 60_000L)
         db.sweep(retentionDays = 0, maxStored = 0, now = now + 60_000L)
         val afterCancel = db.query(HistoryFilter(onlyRevoked = true)).first()
         assertEquals(firstRevokedAt, afterCancel.revokedAt)
+        assertFalse(afterCancel.isRead)
 
         // Hidden app revoked notification is excluded from revokedCount
         db.saveSync(record(key = "hid-msg", pkg = "com.hidden", body = "Secret", postedAt = now))

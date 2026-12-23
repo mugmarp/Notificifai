@@ -303,7 +303,7 @@ fun SettingsPrivacyScreen(
                             }
                             IconButton(
                                 onClick = { viewModel.removeTrustedKey(key) },
-                                modifier = Modifier.testTag("remove_trusted_${pkg}_${key.hashCode()}"),
+                                modifier = Modifier.testTag("remove_trusted_${pkg}_${key.hashCode().toUInt().toString(16)}"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
